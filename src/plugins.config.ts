@@ -60,5 +60,5 @@ export function getEnabledPlugins(): string[] {
 }
 
 export function getAllPluginsConfig(): PluginsConfig {
-  return { ...pluginsConfig };
+  return JSON.parse(JSON.stringify(pluginsConfig));
 }
