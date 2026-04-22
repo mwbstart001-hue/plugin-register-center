@@ -1,11 +1,16 @@
-import { Controller, Get, Param } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Param, Body, UseGuards } from '@nestjs/common';
+import { AuthGuard } from '@nestjs/passport';
 import { PluginService } from './plugin.service';
+import { PluginConfig } from '../../plugins.config';
+import { RequirePermissions } from '../../modules/permission/permission.guard';
 
 @Controller('plugins')
+@UseGuards(AuthGuard('jwt'))
 export class PluginController {
   constructor(private readonly pluginService: PluginService) {}
 
   @Get()
+  @RequirePermissions('plugin:read')
   getAllPlugins() {
     return {
       success: true,
@@ -14,6 +19,7 @@ export class PluginController {
   }
 
   @Get('enabled')
+  @RequirePermissions('plugin:read')
   getEnabledPlugins() {
     return {
       success: true,
@@ -22,6 +28,7 @@ export class PluginController {
   }
 
   @Get('active')
+  @RequirePermissions('plugin:read')
   getActivePlugins() {
     return {
       success: true,
@@ -29,7 +36,17 @@ export class PluginController {
     };
   }
 
+  @Get('websocket/stats')
+  @RequirePermissions('plugin:read')
+  getWebSocketStats() {
+    return {
+      success: true,
+      data: this.pluginService.getConnectionStats(),
+    };
+  }
+
   @Get(':pluginName')
+  @RequirePermissions('plugin:read')
   getPluginStatus(@Param('pluginName') pluginName: string) {
     return {
       success: true,
@@ -37,7 +54,87 @@ export class PluginController {
     };
   }
 
+  @Post()
+  @RequirePermissions('plugin:create')
+  createPlugin(@Body() config: PluginConfig) {
+    const created = this.pluginService.createPlugin(config);
+    return {
+      success: true,
+      data: created,
+      message: `Plugin "${config.name}" created successfully`,
+    };
+  }
+
+  @Put(':pluginName')
+  @RequirePermissions('plugin:update')
+  updatePlugin(
+    @Param('pluginName') pluginName: string,
+    @Body() updates: Partial<PluginConfig>,
+  ) {
+    const updated = this.pluginService.updatePlugin(pluginName, updates);
+    return {
+      success: true,
+      data: updated,
+      message: `Plugin "${pluginName}" updated successfully`,
+    };
+  }
+
+  @Delete(':pluginName')
+  @RequirePermissions('plugin:delete')
+  deletePlugin(@Param('pluginName') pluginName: string) {
+    this.pluginService.deletePlugin(pluginName);
+    return {
+      success: true,
+      message: `Plugin "${pluginName}" deleted successfully`,
+    };
+  }
+
+  @Post(':pluginName/enable')
+  @RequirePermissions('plugin:update')
+  enablePlugin(@Param('pluginName') pluginName: string) {
+    const updated = this.pluginService.enablePlugin(pluginName);
+    return {
+      success: true,
+      data: updated,
+      message: `Plugin "${pluginName}" enabled successfully`,
+    };
+  }
+
+  @Post(':pluginName/disable')
+  @RequirePermissions('plugin:update')
+  disablePlugin(@Param('pluginName') pluginName: string) {
+    const updated = this.pluginService.disablePlugin(pluginName);
+    return {
+      success: true,
+      data: updated,
+      message: `Plugin "${pluginName}" disabled successfully`,
+    };
+  }
+
+  @Post(':pluginName/publish')
+  @RequirePermissions('plugin:update')
+  publishPlugin(@Param('pluginName') pluginName: string) {
+    const updated = this.pluginService.publishPlugin(pluginName);
+    return {
+      success: true,
+      data: updated,
+      message: `Plugin "${pluginName}" published successfully`,
+    };
+  }
+
+  @Post(':pluginName/unpublish')
+  @RequirePermissions('plugin:update')
+  unpublishPlugin(@Param('pluginName') pluginName: string) {
+    const updated = this.pluginService.unpublishPlugin(pluginName);
+    return {
+      success: true,
+      data: updated,
+      message: `Plugin "${pluginName}" unpublished successfully`,
+    };
+  }
+
   @Get(':pluginName/status')
+  @RequirePermissions('plugin:read')
   checkPluginStatus(@Param('pluginName') pluginName: string) {
     const config = this.pluginService.getPluginConfig(pluginName);
     const isEnabled = this.pluginService.isPluginEnabled(pluginName);

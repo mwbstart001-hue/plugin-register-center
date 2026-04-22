@@ -14,7 +14,7 @@ export interface PluginsConfig {
   [pluginName: string]: PluginConfig;
 }
 
-export const pluginsConfig: PluginsConfig = {
+export const initialPluginsConfig: PluginsConfig = {
   cms: {
     name: 'cms',
     enabled: true,
@@ -39,6 +39,10 @@ export const pluginsConfig: PluginsConfig = {
   },
 };
 
+export let pluginsConfig: PluginsConfig = JSON.parse(
+  JSON.stringify(initialPluginsConfig),
+);
+
 export function isPluginEnabled(pluginName: string): boolean {
   const plugin = pluginsConfig[pluginName];
   return plugin?.enabled ?? false;
@@ -61,4 +65,45 @@ export function getEnabledPlugins(): string[] {
 
 export function getAllPluginsConfig(): PluginsConfig {
   return JSON.parse(JSON.stringify(pluginsConfig));
+}
+
+export function setPluginEnabled(pluginName: string, enabled: boolean): PluginConfig | null {
+  const plugin = pluginsConfig[pluginName];
+  if (!plugin) {
+    return null;
+  }
+
+  plugin.enabled = enabled;
+  return { ...plugin };
+}
+
+export function updatePluginConfig(
+  pluginName: string,
+  updates: Partial<PluginConfig>,
+): PluginConfig | null {
+  const plugin = pluginsConfig[pluginName];
+  if (!plugin) {
+    return null;
+  }
+
+  Object.assign(plugin, updates);
+  return { ...plugin };
+}
+
+export function createPluginConfig(pluginName: string, config: PluginConfig): PluginConfig {
+  pluginsConfig[pluginName] = { ...config };
+  return pluginsConfig[pluginName];
+}
+
+export function deletePluginConfig(pluginName: string): boolean {
+  if (!(pluginName in pluginsConfig)) {
+    return false;
+  }
+
+  delete pluginsConfig[pluginName];
+  return true;
+}
+
+export function resetPluginsConfig(): void {
+  pluginsConfig = JSON.parse(JSON.stringify(initialPluginsConfig));
 }

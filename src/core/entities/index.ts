@@ -252,3 +252,85 @@ export class UserNamespace {
   @UpdateDateColumn()
   updatedAt: Date;
 }
+
+@Entity('plugins')
+export class Plugin {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Column({ unique: true, length: 100 })
+  name: string;
+
+  @Column({ default: true })
+  enabled: boolean;
+
+  @Column({ type: 'int', default: 999 })
+  priority: number;
+
+  @Column({ type: 'jsonb', nullable: true })
+  dependencies: string[];
+
+  @Column({ type: 'jsonb', nullable: true })
+  metadata: {
+    version?: string;
+    description?: string;
+    author?: string;
+    [key: string]: any;
+  };
+
+  @Column({ length: 50, nullable: true })
+  latestVersion: string;
+
+  @Column({ default: false })
+  isDeleted: boolean;
+
+  @OneToMany(() => PluginVersion, (version) => version.plugin)
+  versions: PluginVersion[];
+
+  @CreateDateColumn()
+  createdAt: Date;
+
+  @UpdateDateColumn()
+  updatedAt: Date;
+}
+
+@Entity('plugin_versions')
+export class PluginVersion {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Column({ length: 50 })
+  version: string;
+
+  @Column({ type: 'jsonb' })
+  content: {
+    name: string;
+    enabled: boolean;
+    priority?: number;
+    dependencies?: string[];
+    metadata?: {
+      version?: string;
+      description?: string;
+      author?: string;
+      [key: string]: any;
+    };
+  };
+
+  @Column({ type: 'text', nullable: true })
+  changelog: string;
+
+  @Column({ default: false })
+  isLatest: boolean;
+
+  @Column()
+  pluginId: string;
+
+  @ManyToOne(() => Plugin, (plugin) => plugin.versions, { onDelete: 'CASCADE' })
+  plugin: Plugin;
+
+  @Column({ type: 'uuid', nullable: true })
+  createdBy: string;
+
+  @CreateDateColumn()
+  publishedAt: Date;
+}

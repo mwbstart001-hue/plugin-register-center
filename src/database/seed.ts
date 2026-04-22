@@ -138,6 +138,55 @@ export const DEFAULT_PERMISSIONS = [
     action: 'manage',
     description: '管理权限的权限',
   },
+  {
+    name: '读取插件',
+    code: 'plugin:read',
+    resource: 'plugin',
+    action: 'read',
+    description: '读取插件信息的权限',
+  },
+  {
+    name: '创建插件',
+    code: 'plugin:create',
+    resource: 'plugin',
+    action: 'create',
+    description: '创建插件的权限',
+  },
+  {
+    name: '更新插件',
+    code: 'plugin:update',
+    resource: 'plugin',
+    action: 'update',
+    description: '更新插件配置的权限',
+  },
+  {
+    name: '删除插件',
+    code: 'plugin:delete',
+    resource: 'plugin',
+    action: 'delete',
+    description: '删除插件的权限',
+  },
+  {
+    name: '发布插件版本',
+    code: 'plugin_version:publish',
+    resource: 'plugin_version',
+    action: 'publish',
+    description: '发布插件新版本的权限',
+  },
+  {
+    name: '读取插件版本',
+    code: 'plugin_version:read',
+    resource: 'plugin_version',
+    action: 'read',
+    description: '读取插件版本历史的权限',
+  },
+  {
+    name: '切换插件版本',
+    code: 'plugin_version:switch',
+    resource: 'plugin_version',
+    action: 'switch',
+    description: '切换插件版本的权限',
+  },
 ];
 
 export const DEFAULT_ROLES = [
