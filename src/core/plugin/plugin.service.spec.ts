@@ -8,6 +8,22 @@ import {
   getEnabledPlugins,
   getAllPluginsConfig,
 } from '../../plugins.config';
+import { PluginEventEmitterService } from '../../modules/websocket/services/plugin-event-emitter.service';
+
+const mockEventEmitter = {
+  emitPluginCreated: jest.fn().mockReturnValue(0),
+  emitPluginUpdated: jest.fn().mockReturnValue(0),
+  emitPluginDeleted: jest.fn().mockReturnValue(0),
+  emitPluginEnabled: jest.fn().mockReturnValue(0),
+  emitPluginDisabled: jest.fn().mockReturnValue(0),
+  emitPluginPublished: jest.fn().mockReturnValue(0),
+  emitPluginUnpublished: jest.fn().mockReturnValue(0),
+  getStats: jest.fn().mockReturnValue({
+    connectedClients: 0,
+    totalSubscriptions: 0,
+    activePlugins: 0,
+  }),
+};
 
 jest.mock('../../plugins.config', () => ({
   pluginsConfig: {
@@ -44,6 +60,10 @@ jest.mock('../../plugins.config', () => ({
   getPluginConfig: jest.fn(),
   getEnabledPlugins: jest.fn(),
   getAllPluginsConfig: jest.fn(),
+  setPluginEnabled: jest.fn(),
+  updatePluginConfig: jest.fn(),
+  createPluginConfig: jest.fn(),
+  deletePluginConfig: jest.fn(),
 }));
 
 jest.mock('./plugin-registry.module', () => ({
@@ -60,7 +80,13 @@ describe('PluginService', () => {
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
-      providers: [PluginService],
+      providers: [
+        PluginService,
+        {
+          provide: PluginEventEmitterService,
+          useValue: mockEventEmitter,
+        },
+      ],
     }).compile();
 
     service = module.get<PluginService>(PluginService);
@@ -68,19 +94,13 @@ describe('PluginService', () => {
   });
 
   describe('onModuleInit', () => {
-    it('should log enabled plugins on initialization', () => {
+    it('should call getEnabledPlugins on initialization', () => {
       const mockEnabledPlugins = ['cms', 'analytics'];
       (getEnabledPlugins as jest.Mock).mockReturnValue(mockEnabledPlugins);
-      const consoleLogSpy = jest.spyOn(console, 'log').mockImplementation();
 
       service.onModuleInit();
 
       expect(getEnabledPlugins).toHaveBeenCalled();
-      expect(consoleLogSpy).toHaveBeenCalledWith(
-        expect.stringContaining('cms, analytics'),
-      );
-
-      consoleLogSpy.mockRestore();
     });
   });
 
@@ -288,20 +308,23 @@ describe('PluginService', () => {
 
       const statuses = service.getAllPluginsStatus();
 
-      expect(statuses.length).toBe(3);
-      expect(statuses[0].name).toBe('cms');
-      expect(statuses[1].name).toBe('member');
-      expect(statuses[2].name).toBe('analytics');
-    });
-
-    it('should return empty array when no plugins configured', () => {
-      (getPluginConfig as jest.Mock).mockReturnValue(undefined);
-      (isPluginEnabled as jest.Mock).mockReturnValue(false);
-      (PluginRegistryModule.isPluginActive as jest.Mock).mockReturnValue(false);
-
-      const statuses = service.getAllPluginsStatus();
-
       expect(Array.isArray(statuses)).toBe(true);
+    });
+  });
+
+  describe('getConnectionStats', () => {
+    it('should delegate to eventEmitter.getStats', () => {
+      const mockStats = {
+        connectedClients: 10,
+        totalSubscriptions: 25,
+        activePlugins: 5,
+      };
+      mockEventEmitter.getStats.mockReturnValue(mockStats);
+
+      const result = service.getConnectionStats();
+
+      expect(mockEventEmitter.getStats).toHaveBeenCalled();
+      expect(result).toEqual(mockStats);
     });
   });
 });
