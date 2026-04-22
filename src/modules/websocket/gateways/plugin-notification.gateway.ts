@@ -11,6 +11,8 @@ import {
 import { Logger } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
 import { SubscriptionManagerService } from '../services/subscription-manager.service';
+import { WebSocketBroadcasterService } from '../services/websocket-broadcaster.service';
+import { ConnectionThrottleService } from '../services/connection-throttle.service';
 import {
   WebSocketEvent,
   WebSocketMessage,
@@ -20,7 +22,6 @@ import {
   UnsubscribeResult,
   createErrorMessage,
   WebSocketErrorCodes,
-  PluginEventData,
   WebSocketError,
 } from '../types/websocket.types';
 
@@ -39,18 +40,50 @@ export class PluginNotificationGateway
 
   private readonly logger = new Logger(PluginNotificationGateway.name);
 
-  constructor(private readonly subscriptionManager: SubscriptionManagerService) {}
+  constructor(
+    private readonly subscriptionManager: SubscriptionManagerService,
+    private readonly broadcaster: WebSocketBroadcasterService,
+    private readonly throttleService: ConnectionThrottleService,
+  ) {}
 
   afterInit(server: Server): void {
+    this.broadcaster.setServer(server);
     this.logger.log('Plugin Notification WebSocket Gateway initialized');
   }
 
   handleConnection(client: Socket): void {
     const user = (client as any).user;
+    const userId = user?.id;
+    const ip = this.getClientIp(client);
+
+    const throttleResult = this.throttleService.canConnect(userId, ip);
+
+    if (!throttleResult.allowed) {
+      this.logger.warn(
+        `Connection rejected for client ${client.id}: ${throttleResult.reason}`,
+      );
+
+      client.emit(WebSocketEvent.ERROR, {
+        event: WebSocketEvent.ERROR,
+        timestamp: new Date().toISOString(),
+        data: {
+          code: WebSocketErrorCodes.INTERNAL_ERROR,
+          message: throttleResult.reason,
+          details: {
+            retryAfter: throttleResult.retryAfter,
+          },
+        },
+      } as WebSocketMessage);
+
+      client.disconnect();
+      return;
+    }
+
+    this.throttleService.registerConnection(client.id, userId, ip);
     this.subscriptionManager.registerClient(client);
 
     this.logger.log(
-      `Client connected: ${client.id}, user: ${user?.username || 'anonymous'}`,
+      `Client connected: ${client.id}, user: ${user?.username || 'anonymous'}, ip: ${ip}`,
     );
 
     client.emit(WebSocketEvent.AUTHENTICATED, {
@@ -65,6 +98,11 @@ export class PluginNotificationGateway
   }
 
   handleDisconnect(client: Socket): void {
+    const user = (client as any).user;
+    const userId = user?.id;
+    const ip = this.getClientIp(client);
+
+    this.throttleService.unregisterConnection(client.id, userId, ip);
     const clearedSubscriptions = this.subscriptionManager.unregisterClient(client.id);
 
     this.logger.log(
@@ -179,36 +217,24 @@ export class PluginNotificationGateway
     };
   }
 
-  broadcastToPluginSubscribers(
-    pluginName: string,
-    event: WebSocketMessage<PluginEventData>,
-  ): number {
-    const subscribers = this.subscriptionManager.getPluginSubscribers(pluginName);
-
-    if (subscribers.length === 0) {
-      this.logger.debug(`No subscribers for plugin ${pluginName}, skipping broadcast`);
-      return 0;
-    }
-
-    for (const clientId of subscribers) {
-      const client = this.server.sockets.sockets.get(clientId);
-      if (client) {
-        client.emit(WebSocketEvent.PLUGIN_NOTIFICATION, event);
-      }
-    }
-
-    this.logger.debug(
-      `Broadcasted event to ${subscribers.length} subscribers for plugin ${pluginName}`,
-    );
-
-    return subscribers.length;
-  }
-
   getConnectionStats(): {
     connectedClients: number;
     totalSubscriptions: number;
     activePlugins: number;
   } {
     return this.subscriptionManager.getStats();
+  }
+
+  private getClientIp(client: Socket): string {
+    const forwarded = client.handshake.headers['x-forwarded-for'] as string;
+    if (forwarded) {
+      const ip = forwarded.split(',')[0].trim();
+      if (ip) return ip;
+    }
+
+    const realIp = client.handshake.headers['x-real-ip'] as string;
+    if (realIp) return realIp;
+
+    return client.handshake.address || 'unknown';
   }
 }

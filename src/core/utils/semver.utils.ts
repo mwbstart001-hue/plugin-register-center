@@ -6,7 +6,7 @@ export class SemVer {
   build?: string;
 
   constructor(version: string) {
-    const parsed = SemVer.parse(version);
+    const parsed = SemVer.parseRaw(version);
     if (!parsed) {
       throw new Error(`Invalid semantic version: ${version}`);
     }
@@ -17,7 +17,13 @@ export class SemVer {
     this.build = parsed.build;
   }
 
-  static parse(version: string): SemVer | null {
+  private static parseRaw(version: string): {
+    major: number;
+    minor: number;
+    patch: number;
+    prerelease?: string;
+    build?: string;
+  } | null {
     const semverRegex =
       /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
 
@@ -26,12 +32,27 @@ export class SemVer {
       return null;
     }
 
-    const semver = new SemVer('0.0.0');
-    semver.major = parseInt(match[1], 10);
-    semver.minor = parseInt(match[2], 10);
-    semver.patch = parseInt(match[3], 10);
-    semver.prerelease = match[4] || undefined;
-    semver.build = match[5] || undefined;
+    return {
+      major: parseInt(match[1], 10),
+      minor: parseInt(match[2], 10),
+      patch: parseInt(match[3], 10),
+      prerelease: match[4] || undefined,
+      build: match[5] || undefined,
+    };
+  }
+
+  static parse(version: string): SemVer | null {
+    const parsed = SemVer.parseRaw(version);
+    if (!parsed) {
+      return null;
+    }
+
+    const semver = Object.create(SemVer.prototype);
+    semver.major = parsed.major;
+    semver.minor = parsed.minor;
+    semver.patch = parsed.patch;
+    semver.prerelease = parsed.prerelease;
+    semver.build = parsed.build;
 
     return semver;
   }

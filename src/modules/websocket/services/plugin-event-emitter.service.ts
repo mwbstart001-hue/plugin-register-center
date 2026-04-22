@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { PluginNotificationGateway } from '../gateways/plugin-notification.gateway';
+import { WebSocketBroadcasterService } from './websocket-broadcaster.service';
+import { SubscriptionManagerService } from './subscription-manager.service';
 import {
   PluginEventType,
   PluginEventDetails,
@@ -13,7 +14,10 @@ import {
 export class PluginEventEmitterService {
   private readonly logger = new Logger(PluginEventEmitterService.name);
 
-  constructor(private readonly gateway: PluginNotificationGateway) {}
+  constructor(
+    private readonly broadcaster: WebSocketBroadcasterService,
+    private readonly subscriptionManager: SubscriptionManagerService,
+  ) {}
 
   emitPluginCreated(
     pluginName: string,
@@ -160,7 +164,18 @@ export class PluginEventEmitterService {
       `Emitting ${eventType} event for plugin ${pluginName}`,
     );
 
-    const subscriberCount = this.gateway.broadcastToPluginSubscribers(pluginName, message);
+    const subscriberIds = this.subscriptionManager.getPluginSubscribers(pluginName);
+
+    if (subscriberIds.length === 0) {
+      this.logger.debug(`No subscribers for plugin ${pluginName}`);
+      return 0;
+    }
+
+    const subscriberCount = this.broadcaster.broadcastToPluginSubscribers(
+      pluginName,
+      message,
+      subscriberIds,
+    );
 
     this.logger.debug(
       `Event ${eventType} for plugin ${pluginName} sent to ${subscriberCount} subscribers`,
@@ -174,6 +189,6 @@ export class PluginEventEmitterService {
     totalSubscriptions: number;
     activePlugins: number;
   } {
-    return this.gateway.getConnectionStats();
+    return this.subscriptionManager.getStats();
   }
 }

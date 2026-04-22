@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { PluginEventEmitterService } from './plugin-event-emitter.service';
-import { PluginNotificationGateway } from '../gateways/plugin-notification.gateway';
+import { WebSocketBroadcasterService } from './websocket-broadcaster.service';
 import { SubscriptionManagerService } from './subscription-manager.service';
 import {
   PluginEventType,
@@ -10,28 +10,37 @@ import {
 
 describe('PluginEventEmitterService', () => {
   let service: PluginEventEmitterService;
-  let gateway: PluginNotificationGateway;
+  let broadcaster: WebSocketBroadcasterService;
+  let subscriptionManager: SubscriptionManagerService;
   let mockBroadcast: jest.Mock;
+  let mockGetSubscribers: jest.Mock;
 
   beforeEach(async () => {
     mockBroadcast = jest.fn();
+    mockGetSubscribers = jest.fn();
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         PluginEventEmitterService,
         {
-          provide: PluginNotificationGateway,
+          provide: WebSocketBroadcasterService,
           useValue: {
             broadcastToPluginSubscribers: mockBroadcast,
-            getConnectionStats: jest.fn(),
           },
         },
-        SubscriptionManagerService,
+        {
+          provide: SubscriptionManagerService,
+          useValue: {
+            getPluginSubscribers: mockGetSubscribers,
+            getStats: jest.fn(),
+          },
+        },
       ],
     }).compile();
 
     service = module.get<PluginEventEmitterService>(PluginEventEmitterService);
-    gateway = module.get<PluginNotificationGateway>(PluginNotificationGateway);
+    broadcaster = module.get<WebSocketBroadcasterService>(WebSocketBroadcasterService);
+    subscriptionManager = module.get<SubscriptionManagerService>(SubscriptionManagerService);
   });
 
   it('should be defined', () => {
@@ -50,12 +59,15 @@ describe('PluginEventEmitterService', () => {
         description: 'Test CMS plugin',
       };
       const metadata = { reason: 'new feature' };
+      const subscriberIds = ['client-1', 'client-2'];
 
-      mockBroadcast.mockReturnValue(5);
+      mockGetSubscribers.mockReturnValue(subscriberIds);
+      mockBroadcast.mockReturnValue(2);
 
       const result = service.emitPluginCreated(pluginName, currentState, metadata);
 
-      expect(result).toBe(5);
+      expect(result).toBe(2);
+      expect(mockGetSubscribers).toHaveBeenCalledWith(pluginName);
       expect(mockBroadcast).toHaveBeenCalledWith(
         pluginName,
         expect.objectContaining({
@@ -70,7 +82,25 @@ describe('PluginEventEmitterService', () => {
             }),
           }),
         }),
+        subscriberIds,
       );
+    });
+
+    it('should return 0 when no subscribers', () => {
+      const pluginName = 'cms';
+      const currentState: PluginState = {
+        name: 'cms',
+        enabled: true,
+        active: false,
+        priority: 10,
+      };
+
+      mockGetSubscribers.mockReturnValue([]);
+
+      const result = service.emitPluginCreated(pluginName, currentState);
+
+      expect(result).toBe(0);
+      expect(mockBroadcast).not.toHaveBeenCalled();
     });
   });
 
@@ -94,8 +124,10 @@ describe('PluginEventEmitterService', () => {
         description: 'New description',
       };
       const changedFields = ['enabled', 'version', 'description'];
+      const subscriberIds = ['client-1'];
 
-      mockBroadcast.mockReturnValue(3);
+      mockGetSubscribers.mockReturnValue(subscriberIds);
+      mockBroadcast.mockReturnValue(1);
 
       const result = service.emitPluginUpdated(
         pluginName,
@@ -104,7 +136,7 @@ describe('PluginEventEmitterService', () => {
         changedFields,
       );
 
-      expect(result).toBe(3);
+      expect(result).toBe(1);
       expect(mockBroadcast).toHaveBeenCalledWith(
         pluginName,
         expect.objectContaining({
@@ -117,6 +149,7 @@ describe('PluginEventEmitterService', () => {
             }),
           }),
         }),
+        subscriberIds,
       );
     });
   });
@@ -132,12 +165,14 @@ describe('PluginEventEmitterService', () => {
         version: '1.0.0',
         description: 'CMS plugin',
       };
+      const subscriberIds = ['client-1', 'client-2', 'client-3'];
 
-      mockBroadcast.mockReturnValue(2);
+      mockGetSubscribers.mockReturnValue(subscriberIds);
+      mockBroadcast.mockReturnValue(3);
 
       const result = service.emitPluginDeleted(pluginName, previousState);
 
-      expect(result).toBe(2);
+      expect(result).toBe(3);
       expect(mockBroadcast).toHaveBeenCalledWith(
         pluginName,
         expect.objectContaining({
@@ -148,6 +183,7 @@ describe('PluginEventEmitterService', () => {
             }),
           }),
         }),
+        subscriberIds,
       );
     });
   });
@@ -167,12 +203,14 @@ describe('PluginEventEmitterService', () => {
         active: false,
         priority: 10,
       };
+      const subscriberIds = ['client-1', 'client-2'];
 
-      mockBroadcast.mockReturnValue(8);
+      mockGetSubscribers.mockReturnValue(subscriberIds);
+      mockBroadcast.mockReturnValue(2);
 
       const result = service.emitPluginEnabled(pluginName, previousState, currentState);
 
-      expect(result).toBe(8);
+      expect(result).toBe(2);
       expect(mockBroadcast).toHaveBeenCalledWith(
         pluginName,
         expect.objectContaining({
@@ -185,6 +223,7 @@ describe('PluginEventEmitterService', () => {
             }),
           }),
         }),
+        subscriberIds,
       );
     });
   });
@@ -204,12 +243,14 @@ describe('PluginEventEmitterService', () => {
         active: false,
         priority: 10,
       };
+      const subscriberIds = ['client-1'];
 
-      mockBroadcast.mockReturnValue(10);
+      mockGetSubscribers.mockReturnValue(subscriberIds);
+      mockBroadcast.mockReturnValue(1);
 
       const result = service.emitPluginDisabled(pluginName, previousState, currentState);
 
-      expect(result).toBe(10);
+      expect(result).toBe(1);
       expect(mockBroadcast).toHaveBeenCalledWith(
         pluginName,
         expect.objectContaining({
@@ -217,6 +258,7 @@ describe('PluginEventEmitterService', () => {
             eventType: PluginEventType.DISABLED,
           }),
         }),
+        subscriberIds,
       );
     });
   });
@@ -236,12 +278,14 @@ describe('PluginEventEmitterService', () => {
         active: true,
         priority: 10,
       };
+      const subscriberIds = ['client-1', 'client-2', 'client-3', 'client-4'];
 
-      mockBroadcast.mockReturnValue(15);
+      mockGetSubscribers.mockReturnValue(subscriberIds);
+      mockBroadcast.mockReturnValue(4);
 
       const result = service.emitPluginPublished(pluginName, previousState, currentState);
 
-      expect(result).toBe(15);
+      expect(result).toBe(4);
       expect(mockBroadcast).toHaveBeenCalledWith(
         pluginName,
         expect.objectContaining({
@@ -252,6 +296,7 @@ describe('PluginEventEmitterService', () => {
             }),
           }),
         }),
+        subscriberIds,
       );
     });
   });
@@ -271,12 +316,14 @@ describe('PluginEventEmitterService', () => {
         active: false,
         priority: 10,
       };
+      const subscriberIds = ['client-1', 'client-2'];
 
-      mockBroadcast.mockReturnValue(12);
+      mockGetSubscribers.mockReturnValue(subscriberIds);
+      mockBroadcast.mockReturnValue(2);
 
       const result = service.emitPluginUnpublished(pluginName, previousState, currentState);
 
-      expect(result).toBe(12);
+      expect(result).toBe(2);
       expect(mockBroadcast).toHaveBeenCalledWith(
         pluginName,
         expect.objectContaining({
@@ -284,6 +331,7 @@ describe('PluginEventEmitterService', () => {
             eventType: PluginEventType.UNPUBLISHED,
           }),
         }),
+        subscriberIds,
       );
     });
   });
@@ -301,12 +349,14 @@ describe('PluginEventEmitterService', () => {
         },
         metadata: { custom: 'data' },
       };
+      const subscriberIds = ['client-1'];
 
-      mockBroadcast.mockReturnValue(5);
+      mockGetSubscribers.mockReturnValue(subscriberIds);
+      mockBroadcast.mockReturnValue(1);
 
       const result = service.emitCustomEvent(pluginName, eventType, details);
 
-      expect(result).toBe(5);
+      expect(result).toBe(1);
       expect(mockBroadcast).toHaveBeenCalledWith(
         pluginName,
         expect.objectContaining({
@@ -316,25 +366,25 @@ describe('PluginEventEmitterService', () => {
             details,
           }),
         }),
+        subscriberIds,
       );
     });
   });
 
   describe('getStats', () => {
-    it('should delegate to gateway.getConnectionStats', () => {
+    it('should delegate to subscriptionManager.getStats', () => {
       const mockStats = {
         connectedClients: 10,
         totalSubscriptions: 25,
         activePlugins: 5,
       };
 
-      const mockGetStats = jest.fn().mockReturnValue(mockStats);
-      gateway.getConnectionStats = mockGetStats;
+      jest.spyOn(subscriptionManager, 'getStats').mockReturnValue(mockStats);
 
       const result = service.getStats();
 
       expect(result).toEqual(mockStats);
-      expect(mockGetStats).toHaveBeenCalled();
+      expect(subscriptionManager.getStats).toHaveBeenCalled();
     });
   });
 });
