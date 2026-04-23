@@ -115,3 +115,9 @@ export class PluginVersionResponseDto {
   createdBy: string | null;
   publishedAt: Date;
 }
+
+export class RollbackVersionDto {
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}
