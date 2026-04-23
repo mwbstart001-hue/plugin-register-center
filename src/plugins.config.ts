@@ -47,8 +47,8 @@ export function mergePluginsConfig(additionalConfig: PluginsConfig): void {
   for (const [name, config] of Object.entries(additionalConfig)) {
     if (pluginsConfig[name]) {
       pluginsConfig[name] = {
-        ...pluginsConfig[name],
         ...config,
+        ...pluginsConfig[name],
       };
     } else {
       pluginsConfig[name] = deepClone(config);
