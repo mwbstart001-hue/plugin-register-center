@@ -15,6 +15,7 @@ import {
   VersionSortBy,
   SortOrder,
   VersionBumpType,
+  RollbackVersionDto,
 } from './dto/plugin-version.dto';
 import {
   SemVer,
@@ -24,6 +25,14 @@ import {
 } from '../utils/semver.utils';
 import { PluginEventEmitterService } from '../../modules/websocket/services/plugin-event-emitter.service';
 import { PluginState } from '../../modules/websocket/types/websocket.types';
+
+export interface RollbackResult {
+  previousVersion: string;
+  targetVersion: string;
+  success: boolean;
+  reason?: string;
+  changelog?: string;
+}
 
 @Injectable()
 export class PluginVersionService {
@@ -384,6 +393,162 @@ export class PluginVersionService {
     });
 
     return this.versionRepository.save(version);
+  }
+
+  async getPreviousVersion(pluginName: string): Promise<PluginVersion | null> {
+    const plugin = await this.pluginRepository.findOne({
+      where: { name: pluginName, isDeleted: false },
+    });
+
+    if (!plugin) {
+      throw new NotFoundException(`Plugin "${pluginName}" not found`);
+    }
+
+    const allVersions = await this.versionRepository.find({
+      where: { pluginId: plugin.id },
+      order: { publishedAt: 'DESC' },
+    });
+
+    if (allVersions.length <= 1) {
+      return null;
+    }
+
+    const sortedVersions = this.sortVersionsBySemVer(allVersions, SortOrder.DESC);
+    const currentLatest = sortedVersions.find(v => v.isLatest) || sortedVersions[0];
+    const currentIndex = sortedVersions.findIndex(v => v.id === currentLatest.id);
+
+    if (currentIndex < sortedVersions.length - 1) {
+      return sortedVersions[currentIndex + 1];
+    }
+
+    return null;
+  }
+
+  async rollbackVersion(
+    pluginName: string,
+    rollbackDto?: RollbackVersionDto,
+    userId?: string,
+  ): Promise<RollbackResult> {
+    const plugin = await this.pluginRepository.findOne({
+      where: { name: pluginName, isDeleted: false },
+    });
+
+    if (!plugin) {
+      throw new NotFoundException(`Plugin "${pluginName}" not found`);
+    }
+
+    const previousVersion = await this.getPreviousVersion(pluginName);
+    if (!previousVersion) {
+      throw new BadRequestException(
+        `No previous version available for plugin "${pluginName}"`,
+      );
+    }
+
+    const currentLatest = await this.getLatestVersion(pluginName);
+    const reason = rollbackDto?.reason || 'Rollback to previous version';
+    const changelog = `Rollback from ${currentLatest.version} to ${previousVersion.version}${reason ? `: ${reason}` : ''}`;
+
+    const result = await this.rollbackToVersion(
+      pluginName,
+      previousVersion.version,
+      changelog,
+      userId,
+    );
+
+    return {
+      ...result,
+      reason,
+    };
+  }
+
+  async rollbackToVersion(
+    pluginName: string,
+    targetVersion: string,
+    changelog?: string,
+    userId?: string,
+  ): Promise<RollbackResult> {
+    const plugin = await this.pluginRepository.findOne({
+      where: { name: pluginName, isDeleted: false },
+    });
+
+    if (!plugin) {
+      throw new NotFoundException(`Plugin "${pluginName}" not found`);
+    }
+
+    const currentLatest = await this.getLatestVersion(pluginName);
+    const targetVersionEntity = await this.versionRepository.findOne({
+      where: { pluginId: plugin.id, version: targetVersion },
+    });
+
+    if (!targetVersionEntity) {
+      throw new NotFoundException(
+        `Version "${targetVersion}" not found for plugin "${pluginName}"`,
+      );
+    }
+
+    if (targetVersionEntity.isLatest) {
+      return {
+        previousVersion: currentLatest.version,
+        targetVersion: targetVersion,
+        success: true,
+        reason: 'Already at target version',
+      };
+    }
+
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.startTransaction();
+
+    try {
+      await queryRunner.manager.update(
+        PluginVersion,
+        { pluginId: plugin.id },
+        { isLatest: false },
+      );
+
+      await queryRunner.manager.update(
+        PluginVersion,
+        { id: targetVersionEntity.id },
+        { isLatest: true },
+      );
+
+      await queryRunner.manager.update(
+        Plugin,
+        { id: plugin.id },
+        {
+          latestVersion: targetVersion,
+          enabled: targetVersionEntity.content.enabled,
+          priority: targetVersionEntity.content.priority,
+          dependencies: targetVersionEntity.content.dependencies,
+          metadata: targetVersionEntity.content.metadata,
+        },
+      );
+
+      await queryRunner.commitTransaction();
+
+      const rollbackChangelog = changelog || `Rollback from ${currentLatest.version} to ${targetVersion}`;
+      this.logger.log(
+        `Rolled back plugin ${pluginName} from ${currentLatest.version} to ${targetVersion}`,
+      );
+
+      const state = this.buildPluginState({
+        ...plugin,
+        ...targetVersionEntity.content,
+        latestVersion: targetVersion,
+      });
+      this.eventEmitter.emitPluginVersionChanged(pluginName, targetVersion, state);
+
+      return {
+        previousVersion: currentLatest.version,
+        targetVersion: targetVersion,
+        success: true,
+        changelog: rollbackChangelog,
+      };
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
   }
 
   private mapBumpType(bumpType?: VersionBumpType): 'major' | 'minor' | 'patch' | 'prerelease' {

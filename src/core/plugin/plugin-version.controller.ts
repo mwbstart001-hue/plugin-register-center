@@ -10,13 +10,14 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
-import { PluginVersionService } from './plugin-version.service';
+import { PluginVersionService, RollbackResult } from './plugin-version.service';
 import {
   PublishVersionDto,
   QueryVersionsDto,
   SwitchVersionDto,
   PluginVersionResponseDto,
   VersionDiffDto,
+  RollbackVersionDto,
 } from './dto/plugin-version.dto';
 import { RequirePermissions } from '../../modules/permission/permission.guard';
 
@@ -118,6 +119,61 @@ export class PluginVersionController {
     return {
       success: true,
       data: diff,
+    };
+  }
+
+  @Get('previous')
+  @RequirePermissions('plugin:read')
+  async getPreviousVersion(@Param('pluginName') pluginName: string) {
+    const previousVersion = await this.versionService.getPreviousVersion(pluginName);
+    if (!previousVersion) {
+      return {
+        success: true,
+        data: null,
+        message: `No previous version available for plugin "${pluginName}"`,
+      };
+    }
+    return {
+      success: true,
+      data: this.mapToResponseDto(previousVersion),
+    };
+  }
+
+  @Post('rollback')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions('plugin:update')
+  async rollbackVersion(
+    @Param('pluginName') pluginName: string,
+    @Body() rollbackDto?: RollbackVersionDto,
+  ) {
+    const result = await this.versionService.rollbackVersion(
+      pluginName,
+      rollbackDto,
+    );
+    return {
+      success: result.success,
+      data: result,
+      message: `Rolled back from "${result.previousVersion}" to "${result.targetVersion}" successfully`,
+    };
+  }
+
+  @Post(':version/rollback')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions('plugin:update')
+  async rollbackToVersion(
+    @Param('pluginName') pluginName: string,
+    @Param('version') targetVersion: string,
+    @Body() rollbackDto?: RollbackVersionDto,
+  ) {
+    const result = await this.versionService.rollbackToVersion(
+      pluginName,
+      targetVersion,
+      rollbackDto?.reason,
+    );
+    return {
+      success: result.success,
+      data: result,
+      message: `Rolled back from "${result.previousVersion}" to "${result.targetVersion}" successfully`,
     };
   }
 
