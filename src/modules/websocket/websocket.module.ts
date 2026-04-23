@@ -3,6 +3,8 @@ import { JwtModule } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { PluginNotificationGateway } from './gateways/plugin-notification.gateway';
 import { SubscriptionManagerService } from './services/subscription-manager.service';
+import { WebSocketBroadcasterService } from './services/websocket-broadcaster.service';
+import { ConnectionThrottleService } from './services/connection-throttle.service';
 import { PluginEventEmitterService } from './services/plugin-event-emitter.service';
 import { WebSocketAuthMiddleware } from './middleware/websocket-auth.middleware';
 
@@ -21,12 +23,16 @@ import { WebSocketAuthMiddleware } from './middleware/websocket-auth.middleware'
   providers: [
     PluginNotificationGateway,
     SubscriptionManagerService,
+    WebSocketBroadcasterService,
+    ConnectionThrottleService,
     PluginEventEmitterService,
     WebSocketAuthMiddleware,
   ],
   exports: [
     PluginEventEmitterService,
     SubscriptionManagerService,
+    WebSocketBroadcasterService,
+    ConnectionThrottleService,
   ],
 })
 export class WebSocketModule {}
