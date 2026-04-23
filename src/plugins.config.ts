@@ -1,18 +1,6 @@
-export interface PluginConfig {
-  name: string;
-  enabled: boolean;
-  priority?: number;
-  dependencies?: string[];
-  metadata?: {
-    version?: string;
-    description?: string;
-    author?: string;
-  };
-}
+import { PluginConfig, PluginsConfig } from './core/plugin/plugin.types';
 
-export interface PluginsConfig {
-  [pluginName: string]: PluginConfig;
-}
+export { PluginConfig, PluginsConfig } from './core/plugin/plugin.types';
 
 export const initialPluginsConfig: PluginsConfig = {
   cms: {
@@ -39,9 +27,34 @@ export const initialPluginsConfig: PluginsConfig = {
   },
 };
 
-export let pluginsConfig: PluginsConfig = JSON.parse(
-  JSON.stringify(initialPluginsConfig),
-);
+function deepClone<T>(obj: T): T {
+  return JSON.parse(JSON.stringify(obj));
+}
+
+export let pluginsConfig: PluginsConfig = deepClone(initialPluginsConfig);
+
+export function getPluginsConfig(): PluginsConfig {
+  return pluginsConfig;
+}
+
+export function updatePluginsConfig(newConfig: PluginsConfig): void {
+  const cloned = deepClone(newConfig);
+  Object.keys(pluginsConfig).forEach(key => delete pluginsConfig[key]);
+  Object.assign(pluginsConfig, cloned);
+}
+
+export function mergePluginsConfig(additionalConfig: PluginsConfig): void {
+  for (const [name, config] of Object.entries(additionalConfig)) {
+    if (pluginsConfig[name]) {
+      pluginsConfig[name] = {
+        ...config,
+        ...pluginsConfig[name],
+      };
+    } else {
+      pluginsConfig[name] = deepClone(config);
+    }
+  }
+}
 
 export function isPluginEnabled(pluginName: string): boolean {
   const plugin = pluginsConfig[pluginName];
@@ -64,7 +77,7 @@ export function getEnabledPlugins(): string[] {
 }
 
 export function getAllPluginsConfig(): PluginsConfig {
-  return JSON.parse(JSON.stringify(pluginsConfig));
+  return deepClone(pluginsConfig);
 }
 
 export function setPluginEnabled(pluginName: string, enabled: boolean): PluginConfig | null {
@@ -74,7 +87,7 @@ export function setPluginEnabled(pluginName: string, enabled: boolean): PluginCo
   }
 
   plugin.enabled = enabled;
-  return { ...plugin };
+  return deepClone(plugin);
 }
 
 export function updatePluginConfig(
@@ -87,11 +100,11 @@ export function updatePluginConfig(
   }
 
   Object.assign(plugin, updates);
-  return { ...plugin };
+  return deepClone(plugin);
 }
 
 export function createPluginConfig(pluginName: string, config: PluginConfig): PluginConfig {
-  pluginsConfig[pluginName] = { ...config };
+  pluginsConfig[pluginName] = deepClone(config);
   return pluginsConfig[pluginName];
 }
 
@@ -105,5 +118,7 @@ export function deletePluginConfig(pluginName: string): boolean {
 }
 
 export function resetPluginsConfig(): void {
-  pluginsConfig = JSON.parse(JSON.stringify(initialPluginsConfig));
+  const resetConfig = deepClone(initialPluginsConfig);
+  Object.keys(pluginsConfig).forEach(key => delete pluginsConfig[key]);
+  Object.assign(pluginsConfig, resetConfig);
 }
