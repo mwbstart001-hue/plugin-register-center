@@ -1,5 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
 import { PluginService } from './plugin.service';
+import { PluginVersionService } from './plugin-version.service';
 import { PluginRegistryModule } from './plugin-registry.module';
 import {
   pluginsConfig,
@@ -9,6 +12,7 @@ import {
   getAllPluginsConfig,
 } from '../../plugins.config';
 import { PluginEventEmitterService } from '../../modules/websocket/services/plugin-event-emitter.service';
+import { Plugin, PluginVersion } from '../entities';
 
 const mockEventEmitter = {
   emitPluginCreated: jest.fn().mockReturnValue(0),
@@ -25,8 +29,39 @@ const mockEventEmitter = {
   }),
 };
 
-jest.mock('../../plugins.config', () => ({
-  pluginsConfig: {
+const mockPluginRepository = {
+  findOne: jest.fn(),
+  find: jest.fn(),
+  create: jest.fn(),
+  save: jest.fn(),
+  update: jest.fn(),
+  delete: jest.fn(),
+};
+
+const mockPluginVersionRepository = {
+  findOne: jest.fn(),
+  find: jest.fn(),
+  create: jest.fn(),
+  save: jest.fn(),
+  update: jest.fn(),
+  delete: jest.fn(),
+};
+
+const mockDataSource = {
+  createQueryRunner: jest.fn(),
+};
+
+const mockVersionService = {
+  createInitialVersion: jest.fn(),
+  publishVersion: jest.fn(),
+  getLatestVersion: jest.fn(),
+  getPreviousVersion: jest.fn(),
+  rollbackVersion: jest.fn(),
+  rollbackToVersion: jest.fn(),
+};
+
+jest.mock('../../plugins.config', () => {
+  const mockPluginsConfig = {
     cms: {
       name: 'cms',
       enabled: true,
@@ -55,16 +90,19 @@ jest.mock('../../plugins.config', () => ({
       priority: 5,
       dependencies: [],
     },
-  },
-  isPluginEnabled: jest.fn(),
-  getPluginConfig: jest.fn(),
-  getEnabledPlugins: jest.fn(),
-  getAllPluginsConfig: jest.fn(),
-  setPluginEnabled: jest.fn(),
-  updatePluginConfig: jest.fn(),
-  createPluginConfig: jest.fn(),
-  deletePluginConfig: jest.fn(),
-}));
+  };
+  return {
+    pluginsConfig: mockPluginsConfig,
+    isPluginEnabled: jest.fn(),
+    getPluginConfig: jest.fn(),
+    getEnabledPlugins: jest.fn(),
+    getAllPluginsConfig: jest.fn().mockReturnValue(mockPluginsConfig),
+    setPluginEnabled: jest.fn(),
+    updatePluginConfig: jest.fn(),
+    createPluginConfig: jest.fn(),
+    deletePluginConfig: jest.fn(),
+  };
+});
 
 jest.mock('./plugin-registry.module', () => ({
   PluginRegistryModule: {
@@ -85,6 +123,14 @@ describe('PluginService', () => {
         {
           provide: PluginEventEmitterService,
           useValue: mockEventEmitter,
+        },
+        {
+          provide: PluginVersionService,
+          useValue: mockVersionService,
+        },
+        {
+          provide: getRepositoryToken(Plugin),
+          useValue: mockPluginRepository,
         },
       ],
     }).compile();
@@ -239,7 +285,7 @@ describe('PluginService', () => {
   });
 
   describe('getPluginStatus', () => {
-    it('should return complete status for existing plugin', () => {
+    it('should return complete status for existing plugin', async () => {
       const pluginName = 'cms';
       const mockConfig = {
         name: 'cms',
@@ -258,7 +304,7 @@ describe('PluginService', () => {
       (PluginRegistryModule.isPluginActive as jest.Mock).mockReturnValue(true);
       (PluginRegistryModule.getPluginMetadata as jest.Mock).mockReturnValue(mockMetadata);
 
-      const result = service.getPluginStatus(pluginName);
+      const result = await service.getPluginStatus(pluginName);
 
       expect(result).toEqual({
         name: pluginName,
@@ -266,10 +312,11 @@ describe('PluginService', () => {
         active: true,
         config: mockConfig,
         metadata: mockMetadata,
+        latestVersion: undefined,
       });
     });
 
-    it('should return status with active: false when plugin is not active', () => {
+    it('should return status with active: false when plugin is not active', async () => {
       const pluginName = 'member';
       const mockConfig = {
         name: 'member',
@@ -282,7 +329,7 @@ describe('PluginService', () => {
       (PluginRegistryModule.isPluginActive as jest.Mock).mockReturnValue(false);
       (PluginRegistryModule.getPluginMetadata as jest.Mock).mockReturnValue(undefined);
 
-      const result = service.getPluginStatus(pluginName);
+      const result = await service.getPluginStatus(pluginName);
 
       expect(result.enabled).toBe(false);
       expect(result.active).toBe(false);
@@ -290,7 +337,7 @@ describe('PluginService', () => {
   });
 
   describe('getAllPluginsStatus', () => {
-    it('should return status for all configured plugins', () => {
+    it('should return status for all configured plugins', async () => {
       const mockPluginsConfig = {
         cms: { name: 'cms', enabled: true },
         member: { name: 'member', enabled: false },
@@ -306,7 +353,7 @@ describe('PluginService', () => {
         name === 'cms',
       );
 
-      const statuses = service.getAllPluginsStatus();
+      const statuses = await service.getAllPluginsStatus();
 
       expect(Array.isArray(statuses)).toBe(true);
     });

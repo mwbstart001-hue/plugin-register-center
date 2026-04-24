@@ -4,8 +4,6 @@ import {
   NotFoundException,
   ConflictException,
   Logger,
-  Inject,
-  forwardRef,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -34,7 +32,6 @@ export class PluginService implements OnModuleInit {
 
   constructor(
     private readonly eventEmitter: PluginEventEmitterService,
-    @Inject(forwardRef(() => PluginVersionService))
     private readonly versionService: PluginVersionService,
     @InjectRepository(Plugin)
     private readonly pluginRepository: Repository<Plugin>,
