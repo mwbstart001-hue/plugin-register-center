@@ -13,6 +13,7 @@ import { Server, Socket } from 'socket.io';
 import { SubscriptionManagerService } from '../services/subscription-manager.service';
 import { WebSocketBroadcasterService } from '../services/websocket-broadcaster.service';
 import { ConnectionThrottleService } from '../services/connection-throttle.service';
+import { WebSocketAuthMiddleware } from '../middleware/websocket-auth.middleware';
 import {
   WebSocketEvent,
   WebSocketMessage,
@@ -44,11 +45,13 @@ export class PluginNotificationGateway
     private readonly subscriptionManager: SubscriptionManagerService,
     private readonly broadcaster: WebSocketBroadcasterService,
     private readonly throttleService: ConnectionThrottleService,
+    private readonly authMiddleware: WebSocketAuthMiddleware,
   ) {}
 
   afterInit(server: Server): void {
     this.broadcaster.setServer(server);
-    this.logger.log('Plugin Notification WebSocket Gateway initialized');
+    server.use((socket, next) => this.authMiddleware.use(socket, next));
+    this.logger.log('Plugin Notification WebSocket Gateway initialized with JWT authentication');
   }
 
   handleConnection(client: Socket): void {
@@ -82,9 +85,15 @@ export class PluginNotificationGateway
     this.throttleService.registerConnection(client.id, userId, ip);
     this.subscriptionManager.registerClient(client);
 
-    this.logger.log(
-      `Client connected: ${client.id}, user: ${user?.username || 'anonymous'}, ip: ${ip}`,
-    );
+    if (user) {
+      this.logger.log(
+        `Authenticated client connected: ${client.id}, userId: ${user.id}, username: ${user.username}, ip: ${ip}`,
+      );
+    } else {
+      this.logger.log(
+        `Anonymous client connected: ${client.id}, ip: ${ip}`,
+      );
+    }
 
     client.emit(WebSocketEvent.AUTHENTICATED, {
       event: WebSocketEvent.AUTHENTICATED,

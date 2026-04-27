@@ -3,6 +3,7 @@ import { PluginNotificationGateway } from '../gateways/plugin-notification.gatew
 import { SubscriptionManagerService } from '../services/subscription-manager.service';
 import { WebSocketBroadcasterService } from '../services/websocket-broadcaster.service';
 import { ConnectionThrottleService } from '../services/connection-throttle.service';
+import { WebSocketAuthMiddleware } from '../middleware/websocket-auth.middleware';
 import { Server, Socket } from 'socket.io';
 import {
   WebSocketEvent,
@@ -19,6 +20,7 @@ describe('PluginNotificationGateway', () => {
   let subscriptionManager: SubscriptionManagerService;
   let broadcaster: WebSocketBroadcasterService;
   let throttleService: ConnectionThrottleService;
+  let authMiddleware: WebSocketAuthMiddleware;
   let mockServer: Partial<Server>;
   let mockSocket: Partial<Socket>;
 
@@ -27,6 +29,7 @@ describe('PluginNotificationGateway', () => {
       sockets: {
         sockets: new Map(),
       },
+      use: jest.fn(),
     } as any;
 
     mockSocket = {
@@ -58,6 +61,14 @@ describe('PluginNotificationGateway', () => {
             unregisterConnection: jest.fn(),
           },
         },
+        {
+          provide: WebSocketAuthMiddleware,
+          useValue: {
+            use: jest.fn((socket, next) => {
+              next();
+            }),
+          },
+        },
       ],
     }).compile();
 
@@ -65,6 +76,7 @@ describe('PluginNotificationGateway', () => {
     subscriptionManager = module.get<SubscriptionManagerService>(SubscriptionManagerService);
     broadcaster = module.get<WebSocketBroadcasterService>(WebSocketBroadcasterService);
     throttleService = module.get<ConnectionThrottleService>(ConnectionThrottleService);
+    authMiddleware = module.get<WebSocketAuthMiddleware>(WebSocketAuthMiddleware);
 
     gateway.server = mockServer as Server;
   });
@@ -78,6 +90,12 @@ describe('PluginNotificationGateway', () => {
       gateway.afterInit(mockServer as Server);
 
       expect(broadcaster.setServer).toHaveBeenCalledWith(mockServer);
+    });
+
+    it('should register auth middleware on server', () => {
+      gateway.afterInit(mockServer as Server);
+
+      expect(mockServer.use).toHaveBeenCalled();
     });
   });
 
