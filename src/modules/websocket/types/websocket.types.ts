@@ -56,10 +56,18 @@ export interface WebSocketMessage<T = any> {
 }
 
 export interface SubscribePayload {
+  /**
+   * 订阅的插件 ID 列表（UUID 格式）
+   * 注意：字段名保持 pluginNames 是为了向后兼容，实际存储的是 pluginIds
+   */
   pluginNames: string[];
 }
 
 export interface UnsubscribePayload {
+  /**
+   * 取消订阅的插件 ID 列表（UUID 格式）
+   * 注意：字段名保持 pluginNames 是为了向后兼容，实际存储的是 pluginIds
+   */
   pluginNames: string[];
 }
 
