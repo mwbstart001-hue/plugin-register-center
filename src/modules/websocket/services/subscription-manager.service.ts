@@ -10,55 +10,55 @@ export class SubscriptionManagerService {
   private readonly pluginSubscribers: Map<string, Set<string>> = new Map();
   private readonly clientInfo: Map<string, ConnectionInfo> = new Map();
 
-  subscribe(clientId: string, pluginName: string): boolean {
+  subscribe(clientId: string, pluginId: string): boolean {
     if (!this.clientSubscriptions.has(clientId)) {
       this.clientSubscriptions.set(clientId, new Set());
     }
 
     const clientSubs = this.clientSubscriptions.get(clientId)!;
-    if (clientSubs.has(pluginName)) {
-      this.logger.debug(`Client ${clientId} is already subscribed to plugin ${pluginName}`);
+    if (clientSubs.has(pluginId)) {
+      this.logger.debug(`Client ${clientId} is already subscribed to plugin ${pluginId}`);
       return false;
     }
 
-    clientSubs.add(pluginName);
+    clientSubs.add(pluginId);
 
-    if (!this.pluginSubscribers.has(pluginName)) {
-      this.pluginSubscribers.set(pluginName, new Set());
+    if (!this.pluginSubscribers.has(pluginId)) {
+      this.pluginSubscribers.set(pluginId, new Set());
     }
 
-    this.pluginSubscribers.get(pluginName)!.add(clientId);
+    this.pluginSubscribers.get(pluginId)!.add(clientId);
 
     this.updateClientSubscriptionsInfo(clientId);
 
-    this.logger.debug(`Client ${clientId} subscribed to plugin ${pluginName}`);
+    this.logger.debug(`Client ${clientId} subscribed to plugin ${pluginId}`);
     return true;
   }
 
-  subscribeMultiple(clientId: string, pluginNames: string[]): Map<string, boolean> {
+  subscribeMultiple(clientId: string, pluginIds: string[]): Map<string, boolean> {
     const results = new Map<string, boolean>();
 
-    for (const pluginName of pluginNames) {
-      results.set(pluginName, this.subscribe(clientId, pluginName));
+    for (const pluginId of pluginIds) {
+      results.set(pluginId, this.subscribe(clientId, pluginId));
     }
 
     return results;
   }
 
-  unsubscribe(clientId: string, pluginName: string): boolean {
+  unsubscribe(clientId: string, pluginId: string): boolean {
     const clientSubs = this.clientSubscriptions.get(clientId);
-    if (!clientSubs || !clientSubs.has(pluginName)) {
-      this.logger.debug(`Client ${clientId} is not subscribed to plugin ${pluginName}`);
+    if (!clientSubs || !clientSubs.has(pluginId)) {
+      this.logger.debug(`Client ${clientId} is not subscribed to plugin ${pluginId}`);
       return false;
     }
 
-    clientSubs.delete(pluginName);
+    clientSubs.delete(pluginId);
 
-    const pluginSubs = this.pluginSubscribers.get(pluginName);
+    const pluginSubs = this.pluginSubscribers.get(pluginId);
     if (pluginSubs) {
       pluginSubs.delete(clientId);
       if (pluginSubs.size === 0) {
-        this.pluginSubscribers.delete(pluginName);
+        this.pluginSubscribers.delete(pluginId);
       }
     }
 
@@ -68,15 +68,15 @@ export class SubscriptionManagerService {
 
     this.updateClientSubscriptionsInfo(clientId);
 
-    this.logger.debug(`Client ${clientId} unsubscribed from plugin ${pluginName}`);
+    this.logger.debug(`Client ${clientId} unsubscribed from plugin ${pluginId}`);
     return true;
   }
 
-  unsubscribeMultiple(clientId: string, pluginNames: string[]): Map<string, boolean> {
+  unsubscribeMultiple(clientId: string, pluginIds: string[]): Map<string, boolean> {
     const results = new Map<string, boolean>();
 
-    for (const pluginName of pluginNames) {
-      results.set(pluginName, this.unsubscribe(clientId, pluginName));
+    for (const pluginId of pluginIds) {
+      results.set(pluginId, this.unsubscribe(clientId, pluginId));
     }
 
     return results;
@@ -87,14 +87,14 @@ export class SubscriptionManagerService {
     return subscriptions ? Array.from(subscriptions) : [];
   }
 
-  getPluginSubscribers(pluginName: string): string[] {
-    const subscribers = this.pluginSubscribers.get(pluginName);
+  getPluginSubscribers(pluginId: string): string[] {
+    const subscribers = this.pluginSubscribers.get(pluginId);
     return subscribers ? Array.from(subscribers) : [];
   }
 
-  isSubscribed(clientId: string, pluginName: string): boolean {
+  isSubscribed(clientId: string, pluginId: string): boolean {
     const subscriptions = this.clientSubscriptions.get(clientId);
-    return subscriptions?.has(pluginName) ?? false;
+    return subscriptions?.has(pluginId) ?? false;
   }
 
   registerClient(client: Socket): void {
@@ -118,12 +118,12 @@ export class SubscriptionManagerService {
   unregisterClient(clientId: string): string[] {
     const subscriptions = this.getClientSubscriptions(clientId);
 
-    for (const pluginName of subscriptions) {
-      const pluginSubs = this.pluginSubscribers.get(pluginName);
+    for (const pluginId of subscriptions) {
+      const pluginSubs = this.pluginSubscribers.get(pluginId);
       if (pluginSubs) {
         pluginSubs.delete(clientId);
         if (pluginSubs.size === 0) {
-          this.pluginSubscribers.delete(pluginName);
+          this.pluginSubscribers.delete(pluginId);
         }
       }
     }

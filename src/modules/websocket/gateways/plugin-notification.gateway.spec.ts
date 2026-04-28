@@ -14,7 +14,12 @@ import {
   SubscribeResult,
   UnsubscribeResult,
   WebSocketErrorCodes,
+  isValidUUID,
 } from '../types/websocket.types';
+
+const VALID_PLUGIN_ID_1 = '550e8400-e29b-41d4-a716-446655440000';
+const VALID_PLUGIN_ID_2 = '550e8400-e29b-41d4-a716-446655440001';
+const INVALID_PLUGIN_ID = 'not-a-uuid';
 
 describe('PluginNotificationGateway', () => {
   let gateway: PluginNotificationGateway;
@@ -183,7 +188,7 @@ describe('PluginNotificationGateway', () => {
       (mockSocket as any).user = user;
 
       subscriptionManager.registerClient(mockSocket as Socket);
-      subscriptionManager.subscribe('test-client-id', 'cms');
+      subscriptionManager.subscribe('test-client-id', VALID_PLUGIN_ID_1);
 
       gateway.handleDisconnect(mockSocket as Socket);
 
@@ -199,11 +204,11 @@ describe('PluginNotificationGateway', () => {
   });
 
   describe('handleSubscribe', () => {
-    it('should subscribe to plugins and return results', () => {
+    it('should subscribe to plugins with valid UUID and return results', () => {
       subscriptionManager.registerClient(mockSocket as Socket);
 
       const payload: SubscribePayload = {
-        pluginNames: ['cms', 'member'],
+        pluginNames: [VALID_PLUGIN_ID_1, VALID_PLUGIN_ID_2],
       };
 
       const result = gateway.handleSubscribe(mockSocket as Socket, payload);
@@ -212,13 +217,13 @@ describe('PluginNotificationGateway', () => {
       expect(Array.isArray(result.data)).toBe(true);
 
       const data = result.data as SubscribeResult[];
-      expect(data[0].pluginName).toBe('cms');
+      expect(data[0].pluginId).toBe(VALID_PLUGIN_ID_1);
       expect(data[0].success).toBe(true);
-      expect(data[1].pluginName).toBe('member');
+      expect(data[1].pluginId).toBe(VALID_PLUGIN_ID_2);
       expect(data[1].success).toBe(true);
 
-      expect(subscriptionManager.isSubscribed('test-client-id', 'cms')).toBe(true);
-      expect(subscriptionManager.isSubscribed('test-client-id', 'member')).toBe(true);
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(true);
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_2)).toBe(true);
     });
 
     it('should return error for invalid payload', () => {
@@ -233,11 +238,11 @@ describe('PluginNotificationGateway', () => {
       expect(result.event).toBe(WebSocketEvent.ERROR);
     });
 
-    it('should return success=false for empty plugin name', () => {
+    it('should return success=false for empty plugin id', () => {
       subscriptionManager.registerClient(mockSocket as Socket);
 
       const payload: SubscribePayload = {
-        pluginNames: ['cms', '', '   '],
+        pluginNames: [VALID_PLUGIN_ID_1, '', '   '],
       };
 
       const result = gateway.handleSubscribe(mockSocket as Socket, payload);
@@ -247,16 +252,59 @@ describe('PluginNotificationGateway', () => {
       expect(data[1].success).toBe(false);
       expect(data[2].success).toBe(false);
     });
+
+    it('should return success=false for invalid UUID format', () => {
+      subscriptionManager.registerClient(mockSocket as Socket);
+
+      const payload: SubscribePayload = {
+        pluginNames: [VALID_PLUGIN_ID_1, INVALID_PLUGIN_ID, 'cms'],
+      };
+
+      const result = gateway.handleSubscribe(mockSocket as Socket, payload);
+      const data = result.data as SubscribeResult[];
+
+      expect(data[0].success).toBe(true);
+      expect(data[0].pluginId).toBe(VALID_PLUGIN_ID_1);
+      expect(data[1].success).toBe(false);
+      expect(data[1].pluginId).toBe(INVALID_PLUGIN_ID);
+      expect(data[1].message).toContain('Invalid plugin ID format');
+      expect(data[2].success).toBe(false);
+      expect(data[2].pluginId).toBe('cms');
+    });
+
+    it('should handle mixed valid and invalid UUIDs', () => {
+      subscriptionManager.registerClient(mockSocket as Socket);
+
+      const payload: SubscribePayload = {
+        pluginNames: [
+          VALID_PLUGIN_ID_1,
+          INVALID_PLUGIN_ID,
+          VALID_PLUGIN_ID_2,
+          'another-invalid',
+        ],
+      };
+
+      const result = gateway.handleSubscribe(mockSocket as Socket, payload);
+      const data = result.data as SubscribeResult[];
+
+      expect(data[0].success).toBe(true);
+      expect(data[1].success).toBe(false);
+      expect(data[2].success).toBe(true);
+      expect(data[3].success).toBe(false);
+
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(true);
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_2)).toBe(true);
+    });
   });
 
   describe('handleUnsubscribe', () => {
-    it('should unsubscribe from plugins and return results', () => {
+    it('should unsubscribe from plugins with valid UUID and return results', () => {
       subscriptionManager.registerClient(mockSocket as Socket);
-      subscriptionManager.subscribe('test-client-id', 'cms');
-      subscriptionManager.subscribe('test-client-id', 'member');
+      subscriptionManager.subscribe('test-client-id', VALID_PLUGIN_ID_1);
+      subscriptionManager.subscribe('test-client-id', VALID_PLUGIN_ID_2);
 
       const payload: UnsubscribePayload = {
-        pluginNames: ['cms'],
+        pluginNames: [VALID_PLUGIN_ID_1],
       };
 
       const result = gateway.handleUnsubscribe(mockSocket as Socket, payload);
@@ -264,11 +312,11 @@ describe('PluginNotificationGateway', () => {
       expect(result.event).toBe(WebSocketEvent.UNSUBSCRIBED);
 
       const data = result.data as UnsubscribeResult[];
-      expect(data[0].pluginName).toBe('cms');
+      expect(data[0].pluginId).toBe(VALID_PLUGIN_ID_1);
       expect(data[0].success).toBe(true);
 
-      expect(subscriptionManager.isSubscribed('test-client-id', 'cms')).toBe(false);
-      expect(subscriptionManager.isSubscribed('test-client-id', 'member')).toBe(true);
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(false);
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_2)).toBe(true);
     });
 
     it('should return error for invalid payload', () => {
@@ -282,18 +330,36 @@ describe('PluginNotificationGateway', () => {
 
       expect(result.event).toBe(WebSocketEvent.ERROR);
     });
+
+    it('should return success=false for invalid UUID format', () => {
+      subscriptionManager.registerClient(mockSocket as Socket);
+
+      const payload: UnsubscribePayload = {
+        pluginNames: [VALID_PLUGIN_ID_1, INVALID_PLUGIN_ID],
+      };
+
+      const result = gateway.handleUnsubscribe(mockSocket as Socket, payload);
+      const data = result.data as UnsubscribeResult[];
+
+      expect(data[0].success).toBe(false);
+      expect(data[0].pluginId).toBe(VALID_PLUGIN_ID_1);
+      expect(data[0].message).toBe('Not subscribed');
+      expect(data[1].success).toBe(false);
+      expect(data[1].pluginId).toBe(INVALID_PLUGIN_ID);
+      expect(data[1].message).toContain('Invalid plugin ID format');
+    });
   });
 
   describe('handleGetSubscriptions', () => {
     it('should return client subscriptions', () => {
       subscriptionManager.registerClient(mockSocket as Socket);
-      subscriptionManager.subscribe('test-client-id', 'cms');
-      subscriptionManager.subscribe('test-client-id', 'member');
+      subscriptionManager.subscribe('test-client-id', VALID_PLUGIN_ID_1);
+      subscriptionManager.subscribe('test-client-id', VALID_PLUGIN_ID_2);
 
       const result = gateway.handleGetSubscriptions(mockSocket as Socket);
 
       expect(result.event).toBe(WebSocketEvent.SUBSCRIPTIONS_LIST);
-      expect(result.data).toEqual(expect.arrayContaining(['cms', 'member']));
+      expect(result.data).toEqual(expect.arrayContaining([VALID_PLUGIN_ID_1, VALID_PLUGIN_ID_2]));
     });
   });
 
@@ -504,20 +570,44 @@ describe('PluginNotificationGateway - Integration Tests', () => {
       expect(clientInfo?.username).toBe('testuser');
 
       const payload: SubscribePayload = {
-        pluginNames: ['cms', 'member'],
+        pluginNames: [VALID_PLUGIN_ID_1, VALID_PLUGIN_ID_2],
       };
 
       const result = gateway.handleSubscribe(mockSocket as Socket, payload);
       expect(result.event).toBe(WebSocketEvent.SUBSCRIBED);
 
       const data = result.data as SubscribeResult[];
-      expect(data[0].pluginName).toBe('cms');
+      expect(data[0].pluginId).toBe(VALID_PLUGIN_ID_1);
       expect(data[0].success).toBe(true);
-      expect(data[1].pluginName).toBe('member');
+      expect(data[1].pluginId).toBe(VALID_PLUGIN_ID_2);
       expect(data[1].success).toBe(true);
 
-      expect(subscriptionManager.isSubscribed('test-client-id', 'cms')).toBe(true);
-      expect(subscriptionManager.isSubscribed('test-client-id', 'member')).toBe(true);
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(true);
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_2)).toBe(true);
+    });
+
+    it('should reject subscription with invalid UUID format', async () => {
+      const token = generateToken(testUser);
+      mockSocket.handshake!.auth = { token };
+
+      const authSuccess = await authenticateSocket(mockSocket, token);
+      expect(authSuccess).toBe(true);
+
+      gateway.handleConnection(mockSocket as Socket);
+
+      const payload: SubscribePayload = {
+        pluginNames: [INVALID_PLUGIN_ID, 'cms'],
+      };
+
+      const result = gateway.handleSubscribe(mockSocket as Socket, payload);
+      expect(result.event).toBe(WebSocketEvent.SUBSCRIBED);
+
+      const data = result.data as SubscribeResult[];
+      expect(data[0].success).toBe(false);
+      expect(data[0].pluginId).toBe(INVALID_PLUGIN_ID);
+      expect(data[0].message).toContain('Invalid plugin ID format');
+      expect(data[1].success).toBe(false);
+      expect(data[1].pluginId).toBe('cms');
     });
 
     it('should reject subscription when not authenticated (no user on socket)', () => {
@@ -530,7 +620,7 @@ describe('PluginNotificationGateway - Integration Tests', () => {
       expect(clientInfo?.username).toBeUndefined();
 
       const payload: SubscribePayload = {
-        pluginNames: ['cms'],
+        pluginNames: [VALID_PLUGIN_ID_1],
       };
 
       const result = gateway.handleSubscribe(mockSocket as Socket, payload);
@@ -608,18 +698,18 @@ describe('PluginNotificationGateway - Integration Tests', () => {
 
       gateway.handleConnection(mockSocket as Socket);
 
-      subscriptionManager.subscribe('test-client-id', 'cms');
-      subscriptionManager.subscribe('test-client-id', 'member');
+      subscriptionManager.subscribe('test-client-id', VALID_PLUGIN_ID_1);
+      subscriptionManager.subscribe('test-client-id', VALID_PLUGIN_ID_2);
 
       const payload: UnsubscribePayload = {
-        pluginNames: ['cms'],
+        pluginNames: [VALID_PLUGIN_ID_1],
       };
 
       const result = gateway.handleUnsubscribe(mockSocket as Socket, payload);
       expect(result.event).toBe(WebSocketEvent.UNSUBSCRIBED);
 
-      expect(subscriptionManager.isSubscribed('test-client-id', 'cms')).toBe(false);
-      expect(subscriptionManager.isSubscribed('test-client-id', 'member')).toBe(true);
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(false);
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_2)).toBe(true);
     });
   });
 
@@ -666,6 +756,51 @@ describe('PluginNotificationGateway - Integration Tests', () => {
       authMiddleware.use(mockSocket as Socket, mockNext);
 
       expect(mockNext).toHaveBeenCalledWith(expect.any(Error));
+    });
+  });
+
+  describe('UUID validation tests', () => {
+    it('isValidUUID should return true for valid UUIDs', () => {
+      expect(isValidUUID('550e8400-e29b-41d4-a716-446655440000')).toBe(true);
+      expect(isValidUUID('550e8400-e29b-41d4-a716-446655440001')).toBe(true);
+      expect(isValidUUID('123e4567-e89b-12d3-a456-426614174000')).toBe(true);
+    });
+
+    it('isValidUUID should return true for UUIDs with mixed case', () => {
+      expect(isValidUUID('550E8400-E29B-41D4-A716-446655440000')).toBe(true);
+      expect(isValidUUID('550e8400-E29b-41D4-A716-446655440000')).toBe(true);
+    });
+
+    it('isValidUUID should return false for invalid UUIDs', () => {
+      expect(isValidUUID('not-a-uuid')).toBe(false);
+      expect(isValidUUID('cms')).toBe(false);
+      expect(isValidUUID('member')).toBe(false);
+      expect(isValidUUID('550e8400-e29b-41d4-a716-44665544000')).toBe(false);
+      expect(isValidUUID('550e8400-e29b-41d4-a716-4466554400000')).toBe(false);
+      expect(isValidUUID('')).toBe(false);
+      expect(isValidUUID('   ')).toBe(false);
+      expect(isValidUUID(null as any)).toBe(false);
+      expect(isValidUUID(undefined as any)).toBe(false);
+      expect(isValidUUID(123 as any)).toBe(false);
+    });
+
+    it('should validate UUID versions correctly', () => {
+      expect(isValidUUID('550e8400-e29b-11d4-a716-446655440000')).toBe(true);
+      expect(isValidUUID('550e8400-e29b-21d4-a716-446655440000')).toBe(true);
+      expect(isValidUUID('550e8400-e29b-31d4-a716-446655440000')).toBe(true);
+      expect(isValidUUID('550e8400-e29b-41d4-a716-446655440000')).toBe(true);
+      expect(isValidUUID('550e8400-e29b-51d4-a716-446655440000')).toBe(true);
+    });
+
+    it('should reject invalid UUID variants', () => {
+      expect(isValidUUID('550e8400-e29b-41d4-0716-446655440000')).toBe(false);
+      expect(isValidUUID('550e8400-e29b-41d4-1716-446655440000')).toBe(false);
+      expect(isValidUUID('550e8400-e29b-41d4-2716-446655440000')).toBe(false);
+      expect(isValidUUID('550e8400-e29b-41d4-3716-446655440000')).toBe(false);
+      expect(isValidUUID('550e8400-e29b-41d4-4716-446655440000')).toBe(false);
+      expect(isValidUUID('550e8400-e29b-41d4-5716-446655440000')).toBe(false);
+      expect(isValidUUID('550e8400-e29b-41d4-6716-446655440000')).toBe(false);
+      expect(isValidUUID('550e8400-e29b-41d4-7716-446655440000')).toBe(false);
     });
   });
 

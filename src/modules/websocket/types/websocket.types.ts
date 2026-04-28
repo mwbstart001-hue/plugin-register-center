@@ -26,6 +26,7 @@ export enum WebSocketEvent {
 }
 
 export interface PluginEventData {
+  pluginId: string;
   pluginName: string;
   eventType: PluginEventType;
   timestamp: string;
@@ -64,13 +65,13 @@ export interface UnsubscribePayload {
 
 export interface SubscribeResult {
   success: boolean;
-  pluginName: string;
+  pluginId: string;
   message?: string;
 }
 
 export interface UnsubscribeResult {
   success: boolean;
-  pluginName: string;
+  pluginId: string;
   message?: string;
 }
 
@@ -96,7 +97,17 @@ export const WebSocketErrorCodes = {
   INTERNAL_ERROR: 'INTERNAL_ERROR',
 } as const;
 
+export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function isValidUUID(uuid: string): boolean {
+  if (!uuid || typeof uuid !== 'string') {
+    return false;
+  }
+  return UUID_REGEX.test(uuid.trim());
+}
+
 export function createPluginNotification(
+  pluginId: string,
   pluginName: string,
   eventType: PluginEventType,
   details: PluginEventDetails,
@@ -105,6 +116,7 @@ export function createPluginNotification(
     event: WebSocketEvent.PLUGIN_NOTIFICATION,
     timestamp: new Date().toISOString(),
     data: {
+      pluginId,
       pluginName,
       eventType,
       timestamp: new Date().toISOString(),
