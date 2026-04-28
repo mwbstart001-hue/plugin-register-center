@@ -152,7 +152,7 @@ export class PluginVersionService {
           ...content,
           latestVersion: newVersion,
         });
-        this.eventEmitter.emitPluginVersionChanged(pluginName, newVersion, state);
+        this.eventEmitter.emitPluginVersionChanged(plugin.id, pluginName, newVersion, state);
       }
 
       return savedVersion;
@@ -313,7 +313,7 @@ export class PluginVersionService {
         ...version.content,
         latestVersion: targetVersion,
       });
-      this.eventEmitter.emitPluginVersionChanged(pluginName, targetVersion, state);
+      this.eventEmitter.emitPluginVersionChanged(plugin.id, pluginName, targetVersion, state);
 
       return { ...version, isLatest: true };
     } catch (error) {
@@ -535,7 +535,7 @@ export class PluginVersionService {
         ...targetVersionEntity.content,
         latestVersion: targetVersion,
       });
-      this.eventEmitter.emitPluginVersionChanged(pluginName, targetVersion, state);
+      this.eventEmitter.emitPluginVersionChanged(plugin.id, pluginName, targetVersion, state);
 
       return {
         previousVersion: currentLatest.version,

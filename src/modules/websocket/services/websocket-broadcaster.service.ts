@@ -21,13 +21,13 @@ export class WebSocketBroadcasterService {
   }
 
   broadcastToPluginSubscribers(
-    pluginName: string,
+    pluginId: string,
     event: WebSocketMessage<PluginEventData>,
     subscriberClientIds: string[],
   ): number {
     if (!this.server || subscriberClientIds.length === 0) {
       this.logger.debug(
-        `Server not ready or no subscribers for plugin ${pluginName}, skipping broadcast`,
+        `Server not ready or no subscribers for plugin ${pluginId}, skipping broadcast`,
       );
       return 0;
     }
@@ -43,7 +43,7 @@ export class WebSocketBroadcasterService {
     }
 
     this.logger.debug(
-      `Broadcasted event to ${actualCount}/${subscriberClientIds.length} subscribers for plugin ${pluginName}`,
+      `Broadcasted event to ${actualCount}/${subscriberClientIds.length} subscribers for plugin ${pluginId}`,
     );
 
     return actualCount;

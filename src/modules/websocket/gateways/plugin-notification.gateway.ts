@@ -24,6 +24,7 @@ import {
   createErrorMessage,
   WebSocketErrorCodes,
   WebSocketError,
+  isValidUUID,
 } from '../types/websocket.types';
 
 @WebSocketGateway({
@@ -137,20 +138,31 @@ export class PluginNotificationGateway
 
     const results: SubscribeResult[] = [];
 
-    for (const pluginName of pluginNames) {
-      if (!pluginName || typeof pluginName !== 'string' || pluginName.trim() === '') {
+    for (const pluginId of pluginNames) {
+      if (!pluginId || typeof pluginId !== 'string' || pluginId.trim() === '') {
         results.push({
           success: false,
-          pluginName: pluginName || 'unknown',
-          message: 'Invalid plugin name',
+          pluginId: pluginId || 'unknown',
+          message: 'Plugin ID is required',
         });
         continue;
       }
 
-      const wasAdded = this.subscriptionManager.subscribe(client.id, pluginName.trim());
+      const trimmedPluginId = pluginId.trim();
+
+      if (!isValidUUID(trimmedPluginId)) {
+        results.push({
+          success: false,
+          pluginId: trimmedPluginId,
+          message: 'Invalid plugin ID format (must be a valid UUID)',
+        });
+        continue;
+      }
+
+      const wasAdded = this.subscriptionManager.subscribe(client.id, trimmedPluginId);
       results.push({
         success: wasAdded,
-        pluginName: pluginName.trim(),
+        pluginId: trimmedPluginId,
         message: wasAdded ? 'Subscribed successfully' : 'Already subscribed',
       });
     }
@@ -184,20 +196,31 @@ export class PluginNotificationGateway
 
     const results: UnsubscribeResult[] = [];
 
-    for (const pluginName of pluginNames) {
-      if (!pluginName || typeof pluginName !== 'string' || pluginName.trim() === '') {
+    for (const pluginId of pluginNames) {
+      if (!pluginId || typeof pluginId !== 'string' || pluginId.trim() === '') {
         results.push({
           success: false,
-          pluginName: pluginName || 'unknown',
-          message: 'Invalid plugin name',
+          pluginId: pluginId || 'unknown',
+          message: 'Plugin ID is required',
         });
         continue;
       }
 
-      const wasRemoved = this.subscriptionManager.unsubscribe(client.id, pluginName.trim());
+      const trimmedPluginId = pluginId.trim();
+
+      if (!isValidUUID(trimmedPluginId)) {
+        results.push({
+          success: false,
+          pluginId: trimmedPluginId,
+          message: 'Invalid plugin ID format (must be a valid UUID)',
+        });
+        continue;
+      }
+
+      const wasRemoved = this.subscriptionManager.unsubscribe(client.id, trimmedPluginId);
       results.push({
         success: wasRemoved,
-        pluginName: pluginName.trim(),
+        pluginId: trimmedPluginId,
         message: wasRemoved ? 'Unsubscribed successfully' : 'Not subscribed',
       });
     }

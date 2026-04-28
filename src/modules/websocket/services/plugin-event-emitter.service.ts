@@ -20,6 +20,7 @@ export class PluginEventEmitterService {
   ) {}
 
   emitPluginCreated(
+    pluginId: string,
     pluginName: string,
     currentState: PluginState,
     metadata?: Record<string, any>,
@@ -30,10 +31,11 @@ export class PluginEventEmitterService {
       changedFields: ['name', 'enabled', 'priority'],
     };
 
-    return this.emit(pluginName, PluginEventType.CREATED, details);
+    return this.emit(pluginId, pluginName, PluginEventType.CREATED, details);
   }
 
   emitPluginUpdated(
+    pluginId: string,
     pluginName: string,
     previousState: PluginState,
     currentState: PluginState,
@@ -47,10 +49,11 @@ export class PluginEventEmitterService {
       changedFields,
     };
 
-    return this.emit(pluginName, PluginEventType.UPDATED, details);
+    return this.emit(pluginId, pluginName, PluginEventType.UPDATED, details);
   }
 
   emitPluginDeleted(
+    pluginId: string,
     pluginName: string,
     previousState: PluginState,
     metadata?: Record<string, any>,
@@ -60,10 +63,11 @@ export class PluginEventEmitterService {
       metadata,
     };
 
-    return this.emit(pluginName, PluginEventType.DELETED, details);
+    return this.emit(pluginId, pluginName, PluginEventType.DELETED, details);
   }
 
   emitPluginEnabled(
+    pluginId: string,
     pluginName: string,
     previousState: PluginState,
     currentState: PluginState,
@@ -76,10 +80,11 @@ export class PluginEventEmitterService {
       changedFields: ['enabled'],
     };
 
-    return this.emit(pluginName, PluginEventType.ENABLED, details);
+    return this.emit(pluginId, pluginName, PluginEventType.ENABLED, details);
   }
 
   emitPluginDisabled(
+    pluginId: string,
     pluginName: string,
     previousState: PluginState,
     currentState: PluginState,
@@ -92,10 +97,11 @@ export class PluginEventEmitterService {
       changedFields: ['enabled'],
     };
 
-    return this.emit(pluginName, PluginEventType.DISABLED, details);
+    return this.emit(pluginId, pluginName, PluginEventType.DISABLED, details);
   }
 
   emitPluginPublished(
+    pluginId: string,
     pluginName: string,
     previousState: PluginState,
     currentState: PluginState,
@@ -108,10 +114,11 @@ export class PluginEventEmitterService {
       changedFields: ['active'],
     };
 
-    return this.emit(pluginName, PluginEventType.PUBLISHED, details);
+    return this.emit(pluginId, pluginName, PluginEventType.PUBLISHED, details);
   }
 
   emitPluginUnpublished(
+    pluginId: string,
     pluginName: string,
     previousState: PluginState,
     currentState: PluginState,
@@ -124,10 +131,11 @@ export class PluginEventEmitterService {
       changedFields: ['active'],
     };
 
-    return this.emit(pluginName, PluginEventType.UNPUBLISHED, details);
+    return this.emit(pluginId, pluginName, PluginEventType.UNPUBLISHED, details);
   }
 
   emitPluginVersionChanged(
+    pluginId: string,
     pluginName: string,
     newVersion: string,
     currentState: PluginState,
@@ -142,43 +150,45 @@ export class PluginEventEmitterService {
       changedFields: ['version', 'latestVersion'],
     };
 
-    return this.emit(pluginName, PluginEventType.VERSION_CHANGED, details);
+    return this.emit(pluginId, pluginName, PluginEventType.VERSION_CHANGED, details);
   }
 
   emitCustomEvent(
+    pluginId: string,
     pluginName: string,
     eventType: PluginEventType,
     details: PluginEventDetails,
   ): number {
-    return this.emit(pluginName, eventType, details);
+    return this.emit(pluginId, pluginName, eventType, details);
   }
 
   private emit(
+    pluginId: string,
     pluginName: string,
     eventType: PluginEventType,
     details: PluginEventDetails,
   ): number {
-    const message = createPluginNotification(pluginName, eventType, details);
+    const message = createPluginNotification(pluginId, pluginName, eventType, details);
 
     this.logger.log(
-      `Emitting ${eventType} event for plugin ${pluginName}`,
+      `Emitting ${eventType} event for plugin ${pluginName} (id: ${pluginId})`,
     );
 
-    const subscriberIds = this.subscriptionManager.getPluginSubscribers(pluginName);
+    const subscriberIds = this.subscriptionManager.getPluginSubscribers(pluginId);
 
     if (subscriberIds.length === 0) {
-      this.logger.debug(`No subscribers for plugin ${pluginName}`);
+      this.logger.debug(`No subscribers for plugin ${pluginName} (id: ${pluginId})`);
       return 0;
     }
 
     const subscriberCount = this.broadcaster.broadcastToPluginSubscribers(
-      pluginName,
+      pluginId,
       message,
       subscriberIds,
     );
 
     this.logger.debug(
-      `Event ${eventType} for plugin ${pluginName} sent to ${subscriberCount} subscribers`,
+      `Event ${eventType} for plugin ${pluginName} (id: ${pluginId}) sent to ${subscriberCount} subscribers`,
     );
 
     return subscriberCount;

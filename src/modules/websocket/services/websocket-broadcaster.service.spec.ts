@@ -2,6 +2,9 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { WebSocketBroadcasterService } from './websocket-broadcaster.service';
 import { WebSocketMessage, PluginEventData, PluginEventType, createPluginNotification } from '../types/websocket.types';
 
+const VALID_PLUGIN_ID = '550e8400-e29b-41d4-a716-446655440000';
+const PLUGIN_NAME = 'cms';
+
 describe('WebSocketBroadcasterService', () => {
   let service: WebSocketBroadcasterService;
   let mockSocket1: { id: string; emit: jest.Mock };
@@ -67,16 +70,17 @@ describe('WebSocketBroadcasterService', () => {
 
     it('should broadcast to all specified clients', () => {
       const event: WebSocketMessage<PluginEventData> = createPluginNotification(
-        'cms',
+        VALID_PLUGIN_ID,
+        PLUGIN_NAME,
         PluginEventType.UPDATED,
         {
-          currentState: { name: 'cms', enabled: true, active: true },
+          currentState: { name: PLUGIN_NAME, enabled: true, active: true, priority: 10 },
         },
       );
 
       const subscriberIds = ['client-1', 'client-2'];
 
-      const count = service.broadcastToPluginSubscribers('cms', event, subscriberIds);
+      const count = service.broadcastToPluginSubscribers(VALID_PLUGIN_ID, event, subscriberIds);
 
       expect(count).toBe(2);
       expect(mockSocket1.emit).toHaveBeenCalledWith('plugin:notification', event);
@@ -85,12 +89,13 @@ describe('WebSocketBroadcasterService', () => {
 
     it('should return 0 when no subscriber ids provided', () => {
       const event: WebSocketMessage<PluginEventData> = createPluginNotification(
-        'cms',
+        VALID_PLUGIN_ID,
+        PLUGIN_NAME,
         PluginEventType.UPDATED,
         {},
       );
 
-      const count = service.broadcastToPluginSubscribers('cms', event, []);
+      const count = service.broadcastToPluginSubscribers(VALID_PLUGIN_ID, event, []);
 
       expect(count).toBe(0);
     });
@@ -98,26 +103,28 @@ describe('WebSocketBroadcasterService', () => {
     it('should return 0 when server not ready', () => {
       const newService = new WebSocketBroadcasterService();
       const event: WebSocketMessage<PluginEventData> = createPluginNotification(
-        'cms',
+        VALID_PLUGIN_ID,
+        PLUGIN_NAME,
         PluginEventType.UPDATED,
         {},
       );
 
-      const count = newService.broadcastToPluginSubscribers('cms', event, ['client-1']);
+      const count = newService.broadcastToPluginSubscribers(VALID_PLUGIN_ID, event, ['client-1']);
 
       expect(count).toBe(0);
     });
 
     it('should only broadcast to existing clients', () => {
       const event: WebSocketMessage<PluginEventData> = createPluginNotification(
-        'cms',
+        VALID_PLUGIN_ID,
+        PLUGIN_NAME,
         PluginEventType.UPDATED,
         {},
       );
 
       const subscriberIds = ['client-1', 'non-existent-client', 'client-2'];
 
-      const count = service.broadcastToPluginSubscribers('cms', event, subscriberIds);
+      const count = service.broadcastToPluginSubscribers(VALID_PLUGIN_ID, event, subscriberIds);
 
       expect(count).toBe(2);
       expect(mockSocket1.emit).toHaveBeenCalled();
