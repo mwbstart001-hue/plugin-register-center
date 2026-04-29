@@ -11,30 +11,33 @@ import {
   getEnabledPlugins,
   getPluginConfig,
   setPluginEnabled,
-  pluginsConfig,
+  getAllPluginsConfig,
 } from '../../plugins.config';
 import { PluginRegistryModule } from './plugin-registry.module';
 
-const mockConfigService = {
-  get: jest.fn().mockImplementation((key: string, defaultValue: any) => {
-    switch (key) {
-      case 'HEALTH_CHECK_INTERVAL':
-        return 30000;
-      case 'DEGRADATION_STRATEGY':
-        return DegradationStrategy.ALERT_ONLY;
-      case 'ALERT_THRESHOLD':
-        return 3;
-      case 'DEGRADED_THRESHOLD':
-        return 5;
-      case 'DISABLE_THRESHOLD':
-        return 10;
-      case 'HEALTH_CHECK_TIMEOUT':
-        return 5000;
-      default:
-        return defaultValue;
-    }
-  }),
-};
+function createMockConfigService(overrides: Partial<{
+  HEALTH_CHECK_INTERVAL: number;
+  DEGRADATION_STRATEGY: DegradationStrategy;
+  ALERT_THRESHOLD: number;
+  DEGRADED_THRESHOLD: number;
+  DISABLE_THRESHOLD: number;
+  HEALTH_CHECK_TIMEOUT: number;
+}> = {}) {
+  const config = {
+    HEALTH_CHECK_INTERVAL: overrides.HEALTH_CHECK_INTERVAL ?? 30000,
+    DEGRADATION_STRATEGY: overrides.DEGRADATION_STRATEGY ?? DegradationStrategy.ALERT_ONLY,
+    ALERT_THRESHOLD: overrides.ALERT_THRESHOLD ?? 3,
+    DEGRADED_THRESHOLD: overrides.DEGRADED_THRESHOLD ?? 5,
+    DISABLE_THRESHOLD: overrides.DISABLE_THRESHOLD ?? 10,
+    HEALTH_CHECK_TIMEOUT: overrides.HEALTH_CHECK_TIMEOUT ?? 5000,
+  };
+
+  return {
+    get: jest.fn().mockImplementation((key: string, defaultValue: any) => {
+      return (config as any)[key] ?? defaultValue;
+    }),
+  };
+}
 
 const mockEventEmitter = {
   emit: jest.fn().mockReturnValue(true),
@@ -106,10 +109,13 @@ jest.mock('./plugin-registry.module', () => ({
 
 describe('PluginHealthMonitorService', () => {
   let service: PluginHealthMonitorService;
+  let mockConfigService: ReturnType<typeof createMockConfigService>;
 
   beforeEach(async () => {
     jest.useFakeTimers();
     jest.clearAllMocks();
+
+    mockConfigService = createMockConfigService();
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -257,11 +263,8 @@ describe('PluginHealthMonitorService', () => {
 
   describe('degradation strategy - auto disable', () => {
     it('should auto-disable plugin when strategy is AUTO_DISABLE and failures reach threshold', async () => {
-      mockConfigService.get.mockImplementation((key: string) => {
-        if (key === 'DEGRADATION_STRATEGY') {
-          return DegradationStrategy.AUTO_DISABLE;
-        }
-        return mockConfigService.get(key, undefined);
+      const autoDisableConfigService = createMockConfigService({
+        DEGRADATION_STRATEGY: DegradationStrategy.AUTO_DISABLE,
       });
 
       const module: TestingModule = await Test.createTestingModule({
@@ -269,7 +272,7 @@ describe('PluginHealthMonitorService', () => {
           PluginHealthMonitorService,
           {
             provide: ConfigService,
-            useValue: mockConfigService,
+            useValue: autoDisableConfigService,
           },
           {
             provide: EventEmitter2,
@@ -347,6 +350,8 @@ describe('PluginHealthMonitorService', () => {
       const cmsRecord = service.getHealthRecord('cms');
       const memberRecord = service.getHealthRecord('member');
 
+      expect(cmsRecord).toBeDefined();
+      expect(memberRecord).toBeDefined();
       expect(cmsRecord?.status.healthy).toBe(true);
       expect(memberRecord?.status.healthy).toBe(false);
     });
@@ -359,47 +364,101 @@ describe('PluginHealthMonitorService', () => {
     });
 
     it('should return health record for checked plugin', async () => {
+      const freshConfigService = createMockConfigService();
+      const freshModule: TestingModule = await Test.createTestingModule({
+        providers: [
+          PluginHealthMonitorService,
+          {
+            provide: ConfigService,
+            useValue: freshConfigService,
+          },
+          {
+            provide: EventEmitter2,
+            useValue: mockEventEmitter,
+          },
+        ],
+      }).compile();
+      
+      const freshService = freshModule.get<PluginHealthMonitorService>(PluginHealthMonitorService);
       const plugin = new MockHealthyPlugin();
-      service.registerPlugin('test-plugin', plugin);
+      freshService.registerPlugin('test-plugin', plugin);
 
-      await service.checkPluginHealth('test-plugin');
+      await freshService.checkPluginHealth('test-plugin');
 
-      const record = service.getHealthRecord('test-plugin');
+      const record = freshService.getHealthRecord('test-plugin');
       expect(record).toBeDefined();
       expect(record?.pluginName).toBe('test-plugin');
+      
+      freshService.stopMonitoring();
     });
 
     it('should return all health records', async () => {
+      const freshConfigService = createMockConfigService();
+      const freshModule: TestingModule = await Test.createTestingModule({
+        providers: [
+          PluginHealthMonitorService,
+          {
+            provide: ConfigService,
+            useValue: freshConfigService,
+          },
+          {
+            provide: EventEmitter2,
+            useValue: mockEventEmitter,
+          },
+        ],
+      }).compile();
+      
+      const freshService = freshModule.get<PluginHealthMonitorService>(PluginHealthMonitorService);
       const plugin1 = new MockHealthyPlugin();
       const plugin2 = new MockUnhealthyPlugin();
       
-      service.registerPlugin('plugin1', plugin1);
-      service.registerPlugin('plugin2', plugin2);
+      freshService.registerPlugin('plugin1', plugin1);
+      freshService.registerPlugin('plugin2', plugin2);
 
-      await service.checkPluginHealth('plugin1');
-      await service.checkPluginHealth('plugin2');
+      await freshService.checkPluginHealth('plugin1');
+      await freshService.checkPluginHealth('plugin2');
 
-      const records = service.getAllHealthRecords();
+      const records = freshService.getAllHealthRecords();
 
       expect(records.size).toBe(2);
       expect(records.get('plugin1')?.status.healthy).toBe(true);
       expect(records.get('plugin2')?.status.healthy).toBe(false);
+      
+      freshService.stopMonitoring();
     });
   });
 
   describe('getPluginHealthStatus', () => {
     it('should return complete health status for plugin', async () => {
+      const freshConfigService = createMockConfigService();
+      const freshModule: TestingModule = await Test.createTestingModule({
+        providers: [
+          PluginHealthMonitorService,
+          {
+            provide: ConfigService,
+            useValue: freshConfigService,
+          },
+          {
+            provide: EventEmitter2,
+            useValue: mockEventEmitter,
+          },
+        ],
+      }).compile();
+      
+      const freshService = freshModule.get<PluginHealthMonitorService>(PluginHealthMonitorService);
       const plugin = new MockHealthyPlugin();
-      service.registerPlugin('cms', plugin);
+      freshService.registerPlugin('cms', plugin);
 
-      await service.checkPluginHealth('cms');
+      await freshService.checkPluginHealth('cms');
 
-      const status = service.getPluginHealthStatus('cms');
+      const status = freshService.getPluginHealthStatus('cms');
 
       expect(status.pluginName).toBe('cms');
       expect(status.config).toBeDefined();
       expect(status.healthRecord).toBeDefined();
       expect(status.isActive).toBe(true);
+      
+      freshService.stopMonitoring();
     });
   });
 });
