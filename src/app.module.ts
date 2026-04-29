@@ -1,5 +1,6 @@
 import { Module, DynamicModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { EventEmitterModule } from '@nestjs/event-emitter';
 import { TypeOrmModule, TypeOrmModuleOptions } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
 import { UserModule } from './modules/user/user.module';
@@ -34,6 +35,7 @@ export class AppModule {
           isGlobal: true,
           envFilePath: ['.env', '.env.local'],
         }),
+        EventEmitterModule.forRoot(),
         TypeOrmModule.forRootAsync({
           imports: [ConfigModule],
           useFactory: (configService: ConfigService): TypeOrmModuleOptions => ({

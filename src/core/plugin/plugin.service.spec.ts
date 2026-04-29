@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DataSource } from 'typeorm';
 import { PluginService } from './plugin.service';
 import { PluginVersionService } from './plugin-version.service';
@@ -11,22 +12,10 @@ import {
   getEnabledPlugins,
   getAllPluginsConfig,
 } from '../../plugins.config';
-import { PluginEventEmitterService } from '../../modules/websocket/services/plugin-event-emitter.service';
 import { Plugin, PluginVersion } from '../entities';
 
 const mockEventEmitter = {
-  emitPluginCreated: jest.fn().mockReturnValue(0),
-  emitPluginUpdated: jest.fn().mockReturnValue(0),
-  emitPluginDeleted: jest.fn().mockReturnValue(0),
-  emitPluginEnabled: jest.fn().mockReturnValue(0),
-  emitPluginDisabled: jest.fn().mockReturnValue(0),
-  emitPluginPublished: jest.fn().mockReturnValue(0),
-  emitPluginUnpublished: jest.fn().mockReturnValue(0),
-  getStats: jest.fn().mockReturnValue({
-    connectedClients: 0,
-    totalSubscriptions: 0,
-    activePlugins: 0,
-  }),
+  emit: jest.fn().mockReturnValue(true),
 };
 
 const mockPluginRepository = {
@@ -121,7 +110,7 @@ describe('PluginService', () => {
       providers: [
         PluginService,
         {
-          provide: PluginEventEmitterService,
+          provide: EventEmitter2,
           useValue: mockEventEmitter,
         },
         {
@@ -360,18 +349,14 @@ describe('PluginService', () => {
   });
 
   describe('getConnectionStats', () => {
-    it('should delegate to eventEmitter.getStats', () => {
-      const mockStats = {
-        connectedClients: 10,
-        totalSubscriptions: 25,
-        activePlugins: 5,
-      };
-      mockEventEmitter.getStats.mockReturnValue(mockStats);
-
+    it('should return default stats (deprecated)', () => {
       const result = service.getConnectionStats();
 
-      expect(mockEventEmitter.getStats).toHaveBeenCalled();
-      expect(result).toEqual(mockStats);
+      expect(result).toEqual({
+        connectedClients: 0,
+        totalSubscriptions: 0,
+        activePlugins: 0,
+      });
     });
   });
 });
