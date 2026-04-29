@@ -1,13 +1,17 @@
 import { Controller, Get, Post, Put, Delete, Param, Body, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { PluginService } from './plugin.service';
+import { PluginHealthMonitorService } from './plugin-health-monitor.service';
 import { PluginConfig } from '../../plugins.config';
 import { RequirePermissions } from '../../modules/permission/permission.guard';
 
 @Controller('plugins')
 @UseGuards(AuthGuard('jwt'))
 export class PluginController {
-  constructor(private readonly pluginService: PluginService) {}
+  constructor(
+    private readonly pluginService: PluginService,
+    private readonly healthMonitorService: PluginHealthMonitorService,
+  ) {}
 
   @Get()
   @RequirePermissions('plugin:read')
@@ -130,6 +134,26 @@ export class PluginController {
       success: true,
       data: updated,
       message: `Plugin "${pluginName}" unpublished successfully`,
+    };
+  }
+
+  @Get('health')
+  @RequirePermissions('plugin:read')
+  getAllPluginsHealth() {
+    const healthStatuses = this.healthMonitorService.getAllPluginsHealthStatus();
+    return {
+      success: true,
+      data: healthStatuses,
+    };
+  }
+
+  @Get(':pluginName/health')
+  @RequirePermissions('plugin:read')
+  getPluginHealth(@Param('pluginName') pluginName: string) {
+    const healthStatus = this.healthMonitorService.getPluginHealthStatus(pluginName);
+    return {
+      success: true,
+      data: healthStatus,
     };
   }
 
