@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PluginRegistryModule } from './plugin-registry.module';
 import {
   pluginsConfig,
@@ -20,8 +21,12 @@ import {
   deletePluginConfig,
   PluginConfig,
 } from '../../plugins.config';
-import { PluginEventEmitterService } from '../../modules/websocket/services/plugin-event-emitter.service';
-import { PluginState } from '../../modules/websocket/types/websocket.types';
+import {
+  PluginEventType,
+  PluginEventData,
+  PluginState,
+  PluginEventDetails,
+} from '../../modules/websocket/types/websocket.types';
 import { Plugin } from '../entities';
 import { PluginVersionService } from './plugin-version.service';
 import { VersionBumpType } from './dto/plugin-version.dto';
@@ -31,7 +36,7 @@ export class PluginService implements OnModuleInit {
   private readonly logger = new Logger(PluginService.name);
 
   constructor(
-    private readonly eventEmitter: PluginEventEmitterService,
+    private readonly eventEmitter: EventEmitter2,
     private readonly versionService: PluginVersionService,
     @InjectRepository(Plugin)
     private readonly pluginRepository: Repository<Plugin>,
@@ -163,7 +168,15 @@ export class PluginService implements OnModuleInit {
     await this.versionService.createInitialVersion(savedPlugin);
 
     const state = this.buildPluginState(created);
-    this.eventEmitter.emitPluginCreated(savedPlugin.id, pluginName, state);
+    this.emitPluginEvent(
+      PluginEventType.CREATED,
+      savedPlugin.id,
+      pluginName,
+      {
+        currentState: state,
+        changedFields: ['name', 'enabled', 'priority'],
+      },
+    );
 
     this.logger.log(`Plugin created: ${pluginName}`);
     return created;
@@ -222,12 +235,15 @@ export class PluginService implements OnModuleInit {
       );
 
       const currentState = this.buildPluginState(updated);
-      this.eventEmitter.emitPluginUpdated(
+      this.emitPluginEvent(
+        PluginEventType.UPDATED,
         dbPlugin.id,
         pluginName,
-        previousState,
-        currentState,
-        changedFields,
+        {
+          previousState,
+          currentState,
+          changedFields,
+        },
       );
 
       this.logger.log(
@@ -263,7 +279,14 @@ export class PluginService implements OnModuleInit {
         { isDeleted: true },
       );
 
-      this.eventEmitter.emitPluginDeleted(dbPlugin.id, pluginName, previousState);
+      this.emitPluginEvent(
+        PluginEventType.DELETED,
+        dbPlugin.id,
+        pluginName,
+        {
+          previousState,
+        },
+      );
     } else {
       this.logger.warn(`Plugin ${pluginName} not found in database, skipping event emission`);
     }
@@ -304,11 +327,15 @@ export class PluginService implements OnModuleInit {
     const currentState = this.buildPluginState(updated);
 
     if (dbPlugin) {
-      this.eventEmitter.emitPluginEnabled(
+      this.emitPluginEvent(
+        PluginEventType.ENABLED,
         dbPlugin.id,
         pluginName,
-        previousState,
-        currentState,
+        {
+          previousState,
+          currentState,
+          changedFields: ['enabled'],
+        },
       );
     } else {
       this.logger.warn(`Plugin ${pluginName} not found in database, skipping event emission`);
@@ -351,11 +378,15 @@ export class PluginService implements OnModuleInit {
     const currentState = this.buildPluginState(updated);
 
     if (dbPlugin) {
-      this.eventEmitter.emitPluginDisabled(
+      this.emitPluginEvent(
+        PluginEventType.DISABLED,
         dbPlugin.id,
         pluginName,
-        previousState,
-        currentState,
+        {
+          previousState,
+          currentState,
+          changedFields: ['enabled'],
+        },
       );
     } else {
       this.logger.warn(`Plugin ${pluginName} not found in database, skipping event emission`);
@@ -382,11 +413,15 @@ export class PluginService implements OnModuleInit {
     const currentState = { ...previousState, active: true };
 
     if (dbPlugin) {
-      this.eventEmitter.emitPluginPublished(
+      this.emitPluginEvent(
+        PluginEventType.PUBLISHED,
         dbPlugin.id,
         pluginName,
-        previousState,
-        currentState,
+        {
+          previousState,
+          currentState,
+          changedFields: ['active'],
+        },
       );
     } else {
       this.logger.warn(`Plugin ${pluginName} not found in database, skipping event emission`);
@@ -413,11 +448,15 @@ export class PluginService implements OnModuleInit {
     const currentState = { ...previousState, active: false };
 
     if (dbPlugin) {
-      this.eventEmitter.emitPluginUnpublished(
+      this.emitPluginEvent(
+        PluginEventType.UNPUBLISHED,
         dbPlugin.id,
         pluginName,
-        previousState,
-        currentState,
+        {
+          previousState,
+          currentState,
+          changedFields: ['active'],
+        },
       );
     } else {
       this.logger.warn(`Plugin ${pluginName} not found in database, skipping event emission`);
@@ -432,7 +471,36 @@ export class PluginService implements OnModuleInit {
     totalSubscriptions: number;
     activePlugins: number;
   } {
-    return this.eventEmitter.getStats();
+    this.logger.warn(
+      'getConnectionStats() is deprecated in PluginService. ' +
+      'Use WebSocket module endpoints for connection statistics.',
+    );
+    return {
+      connectedClients: 0,
+      totalSubscriptions: 0,
+      activePlugins: 0,
+    };
+  }
+
+  private emitPluginEvent(
+    eventType: PluginEventType,
+    pluginId: string,
+    pluginName: string,
+    details: PluginEventDetails,
+  ): void {
+    const eventData: PluginEventData = {
+      pluginId,
+      pluginName,
+      eventType,
+      timestamp: new Date().toISOString(),
+      details,
+    };
+
+    this.logger.debug(
+      `Emitting ${eventType} event for plugin ${pluginName} (id: ${pluginId})`,
+    );
+
+    this.eventEmitter.emit(eventType, eventData);
   }
 
   private buildPluginState(config: PluginConfig): PluginState {
