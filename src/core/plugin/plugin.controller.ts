@@ -22,6 +22,16 @@ export class PluginController {
     };
   }
 
+  @Get('health/all')
+  @RequirePermissions('plugin:read')
+  getAllPluginsHealth() {
+    const healthStatuses = this.healthMonitorService.getAllPluginsHealthStatus();
+    return {
+      success: true,
+      data: healthStatuses,
+    };
+  }
+
   @Get('enabled')
   @RequirePermissions('plugin:read')
   getEnabledPlugins() {
@@ -49,15 +59,6 @@ export class PluginController {
     };
   }
 
-  @Get(':pluginName')
-  @RequirePermissions('plugin:read')
-  getPluginStatus(@Param('pluginName') pluginName: string) {
-    return {
-      success: true,
-      data: this.pluginService.getPluginStatus(pluginName),
-    };
-  }
-
   @Post()
   @RequirePermissions('plugin:create')
   createPlugin(@Body() config: PluginConfig) {
@@ -66,6 +67,48 @@ export class PluginController {
       success: true,
       data: created,
       message: `Plugin "${config.name}" created successfully`,
+    };
+  }
+
+  @Get(':pluginName/health')
+  @RequirePermissions('plugin:read')
+  getPluginHealth(@Param('pluginName') pluginName: string) {
+    const healthStatus = this.healthMonitorService.getPluginHealthStatus(pluginName);
+    return {
+      success: true,
+      data: healthStatus,
+    };
+  }
+
+  @Get(':pluginName/status')
+  @RequirePermissions('plugin:read')
+  checkPluginStatus(@Param('pluginName') pluginName: string) {
+    const config = this.pluginService.getPluginConfig(pluginName);
+    const isEnabled = this.pluginService.isPluginEnabled(pluginName);
+    const isActive = this.pluginService.isPluginActive(pluginName);
+
+    return {
+      success: true,
+      data: {
+        name: pluginName,
+        enabled: isEnabled,
+        active: isActive,
+        config,
+        message: isActive
+          ? `Plugin "${pluginName}" is active and running`
+          : isEnabled
+          ? `Plugin "${pluginName}" is enabled but not active (restart required)`
+          : `Plugin "${pluginName}" is disabled`,
+      },
+    };
+  }
+
+  @Get(':pluginName')
+  @RequirePermissions('plugin:read')
+  getPluginStatus(@Param('pluginName') pluginName: string) {
+    return {
+      success: true,
+      data: this.pluginService.getPluginStatus(pluginName),
     };
   }
 
@@ -134,49 +177,6 @@ export class PluginController {
       success: true,
       data: updated,
       message: `Plugin "${pluginName}" unpublished successfully`,
-    };
-  }
-
-  @Get('health')
-  @RequirePermissions('plugin:read')
-  getAllPluginsHealth() {
-    const healthStatuses = this.healthMonitorService.getAllPluginsHealthStatus();
-    return {
-      success: true,
-      data: healthStatuses,
-    };
-  }
-
-  @Get(':pluginName/health')
-  @RequirePermissions('plugin:read')
-  getPluginHealth(@Param('pluginName') pluginName: string) {
-    const healthStatus = this.healthMonitorService.getPluginHealthStatus(pluginName);
-    return {
-      success: true,
-      data: healthStatus,
-    };
-  }
-
-  @Get(':pluginName/status')
-  @RequirePermissions('plugin:read')
-  checkPluginStatus(@Param('pluginName') pluginName: string) {
-    const config = this.pluginService.getPluginConfig(pluginName);
-    const isEnabled = this.pluginService.isPluginEnabled(pluginName);
-    const isActive = this.pluginService.isPluginActive(pluginName);
-
-    return {
-      success: true,
-      data: {
-        name: pluginName,
-        enabled: isEnabled,
-        active: isActive,
-        config,
-        message: isActive
-          ? `Plugin "${pluginName}" is active and running`
-          : isEnabled
-          ? `Plugin "${pluginName}" is enabled but not active (restart required)`
-          : `Plugin "${pluginName}" is disabled`,
-      },
     };
   }
 }
