@@ -4,7 +4,89 @@ import {
   DependencyError,
   PluginDependencyResolutionError,
   validatePluginDependencies,
+  MinHeap,
 } from './dependency-resolver.service';
+
+describe('MinHeap', () => {
+  it('should create an empty heap', () => {
+    const heap = new MinHeap<number>((a, b) => a - b);
+    expect(heap.isEmpty()).toBe(true);
+    expect(heap.size).toBe(0);
+  });
+
+  it('should push and pop elements in sorted order', () => {
+    const heap = new MinHeap<number>((a, b) => a - b);
+
+    heap.push(3);
+    heap.push(1);
+    heap.push(2);
+
+    expect(heap.size).toBe(3);
+    expect(heap.peek()).toBe(1);
+
+    expect(heap.pop()).toBe(1);
+    expect(heap.pop()).toBe(2);
+    expect(heap.pop()).toBe(3);
+    expect(heap.pop()).toBeUndefined();
+  });
+
+  it('should work with objects and custom comparator', () => {
+    type Item = { priority: number; name: string };
+    const heap = new MinHeap<Item>((a, b) => a.priority - b.priority);
+
+    heap.push({ priority: 3, name: 'c' });
+    heap.push({ priority: 1, name: 'a' });
+    heap.push({ priority: 2, name: 'b' });
+
+    expect(heap.pop()?.name).toBe('a');
+    expect(heap.pop()?.name).toBe('b');
+    expect(heap.pop()?.name).toBe('c');
+  });
+
+  it('should handle interleaved push and pop operations', () => {
+    const heap = new MinHeap<number>((a, b) => a - b);
+
+    heap.push(5);
+    heap.push(3);
+    expect(heap.pop()).toBe(3);
+
+    heap.push(1);
+    heap.push(4);
+    expect(heap.pop()).toBe(1);
+    expect(heap.pop()).toBe(4);
+    expect(heap.pop()).toBe(5);
+  });
+
+  it('should return undefined when popping from empty heap', () => {
+    const heap = new MinHeap<number>((a, b) => a - b);
+    expect(heap.pop()).toBeUndefined();
+    expect(heap.peek()).toBeUndefined();
+  });
+
+  it('should work with negative numbers', () => {
+    const heap = new MinHeap<number>((a, b) => a - b);
+
+    heap.push(-1);
+    heap.push(-3);
+    heap.push(-2);
+
+    expect(heap.pop()).toBe(-3);
+    expect(heap.pop()).toBe(-2);
+    expect(heap.pop()).toBe(-1);
+  });
+
+  it('should convert to array', () => {
+    const heap = new MinHeap<number>((a, b) => a - b);
+
+    heap.push(3);
+    heap.push(1);
+    heap.push(2);
+
+    const arr = heap.toArray();
+    expect(Array.isArray(arr)).toBe(true);
+    expect(arr.length).toBe(3);
+  });
+});
 
 describe('DependencyResolver', () => {
   describe('normal dependency chain', () => {
@@ -128,7 +210,7 @@ describe('DependencyResolver', () => {
     });
   });
 
-  describe('circular dependencies', () => {
+  describe('circular dependencies (Tarjan algorithm)', () => {
     it('should detect direct circular dependency (A → B → A)', () => {
       const plugins: PluginDependencyConfig[] = [
         { name: 'a', enabled: true, priority: 1, dependencies: ['b'] },
@@ -175,6 +257,44 @@ describe('DependencyResolver', () => {
       expect(result.validationErrors[0].type).toBe('CIRCULAR_DEPENDENCY');
       expect(result.validationErrors[0].cyclePath).toEqual(['a']);
     });
+
+    it('should report each cycle only once (Tarjan algorithm guarantee)', () => {
+      const plugins: PluginDependencyConfig[] = [
+        { name: 'a', enabled: true, priority: 1, dependencies: ['b'] },
+        { name: 'b', enabled: true, priority: 2, dependencies: ['a', 'c'] },
+        { name: 'c', enabled: true, priority: 3, dependencies: ['b'] },
+      ];
+
+      const result = DependencyResolver.resolveDependencies(plugins);
+
+      expect(result.validationErrors).toHaveLength(1);
+      expect(result.validationErrors[0].type).toBe('CIRCULAR_DEPENDENCY');
+
+      const cyclePath = result.validationErrors[0].cyclePath!;
+      expect(cyclePath).toContain('a');
+      expect(cyclePath).toContain('b');
+      expect(cyclePath).toContain('c');
+    });
+
+    it('should detect multiple separate cycles', () => {
+      const plugins: PluginDependencyConfig[] = [
+        { name: 'a', enabled: true, priority: 1, dependencies: ['b'] },
+        { name: 'b', enabled: true, priority: 2, dependencies: ['a'] },
+        { name: 'x', enabled: true, priority: 3, dependencies: ['y'] },
+        { name: 'y', enabled: true, priority: 4, dependencies: ['x'] },
+      ];
+
+      const result = DependencyResolver.resolveDependencies(plugins);
+
+      expect(result.validationErrors).toHaveLength(2);
+
+      const cyclePaths = result.validationErrors.map(e => e.cyclePath);
+      const allNodes = cyclePaths.flat();
+      expect(allNodes).toContain('a');
+      expect(allNodes).toContain('b');
+      expect(allNodes).toContain('x');
+      expect(allNodes).toContain('y');
+    });
   });
 
   describe('complex scenarios', () => {
@@ -210,6 +330,100 @@ describe('DependencyResolver', () => {
       const result = DependencyResolver.resolveDependencies(plugins);
 
       expect(result.validationErrors.length).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  describe('edge case: single plugin depended on by multiple plugins', () => {
+    it('should load dependency first, then dependents by priority', () => {
+      const plugins: PluginDependencyConfig[] = [
+        { name: 'core', enabled: true, priority: 50, dependencies: [] },
+        { name: 'analytics', enabled: true, priority: 3, dependencies: ['core'] },
+        { name: 'auth', enabled: true, priority: 1, dependencies: ['core'] },
+        { name: 'cms', enabled: true, priority: 2, dependencies: ['core'] },
+      ];
+
+      const result = DependencyResolver.resolveDependencies(plugins);
+
+      expect(result.validationErrors).toHaveLength(0);
+
+      const coreIndex = result.sortedPlugins.indexOf('core');
+      const authIndex = result.sortedPlugins.indexOf('auth');
+      const cmsIndex = result.sortedPlugins.indexOf('cms');
+      const analyticsIndex = result.sortedPlugins.indexOf('analytics');
+
+      expect(coreIndex).toBe(0);
+      expect(authIndex).toBeLessThan(cmsIndex);
+      expect(cmsIndex).toBeLessThan(analyticsIndex);
+    });
+
+    it('should handle deep dependency chain with multiple branches', () => {
+      const plugins: PluginDependencyConfig[] = [
+        { name: 'db', enabled: true, priority: 100, dependencies: [] },
+        { name: 'cache', enabled: true, priority: 99, dependencies: [] },
+        { name: 'core', enabled: true, priority: 50, dependencies: ['db', 'cache'] },
+        { name: 'auth', enabled: true, priority: 1, dependencies: ['core'] },
+        { name: 'user', enabled: true, priority: 2, dependencies: ['auth'] },
+        { name: 'product', enabled: true, priority: 3, dependencies: ['core'] },
+        { name: 'order', enabled: true, priority: 4, dependencies: ['product', 'user'] },
+      ];
+
+      const result = DependencyResolver.resolveDependencies(plugins);
+
+      expect(result.validationErrors).toHaveLength(0);
+
+      const dbIndex = result.sortedPlugins.indexOf('db');
+      const cacheIndex = result.sortedPlugins.indexOf('cache');
+      const coreIndex = result.sortedPlugins.indexOf('core');
+      const authIndex = result.sortedPlugins.indexOf('auth');
+      const userIndex = result.sortedPlugins.indexOf('user');
+      const productIndex = result.sortedPlugins.indexOf('product');
+      const orderIndex = result.sortedPlugins.indexOf('order');
+
+      expect(dbIndex).toBeLessThan(coreIndex);
+      expect(cacheIndex).toBeLessThan(coreIndex);
+      expect(coreIndex).toBeLessThan(authIndex);
+      expect(authIndex).toBeLessThan(userIndex);
+      expect(coreIndex).toBeLessThan(productIndex);
+      expect(productIndex).toBeLessThan(orderIndex);
+      expect(userIndex).toBeLessThan(orderIndex);
+    });
+
+    it('should handle same priority for plugins depending on same dependency', () => {
+      const plugins: PluginDependencyConfig[] = [
+        { name: 'core', enabled: true, priority: 1, dependencies: [] },
+        { name: 'plugin-a', enabled: true, priority: 5, dependencies: ['core'] },
+        { name: 'plugin-b', enabled: true, priority: 5, dependencies: ['core'] },
+        { name: 'plugin-c', enabled: true, priority: 5, dependencies: ['core'] },
+      ];
+
+      const result = DependencyResolver.resolveDependencies(plugins);
+
+      expect(result.validationErrors).toHaveLength(0);
+
+      const coreIndex = result.sortedPlugins.indexOf('core');
+      const aIndex = result.sortedPlugins.indexOf('plugin-a');
+      const bIndex = result.sortedPlugins.indexOf('plugin-b');
+      const cIndex = result.sortedPlugins.indexOf('plugin-c');
+
+      expect(coreIndex).toBe(0);
+      expect(aIndex).toBeGreaterThan(coreIndex);
+      expect(bIndex).toBeGreaterThan(coreIndex);
+      expect(cIndex).toBeGreaterThan(coreIndex);
+    });
+
+    it('should load plugins when all dependencies of a plugin are available', () => {
+      const plugins: PluginDependencyConfig[] = [
+        { name: 'a', enabled: true, priority: 3, dependencies: [] },
+        { name: 'b', enabled: true, priority: 2, dependencies: [] },
+        { name: 'c', enabled: true, priority: 1, dependencies: [] },
+        { name: 'd', enabled: true, priority: 4, dependencies: ['a', 'b', 'c'] },
+      ];
+
+      const result = DependencyResolver.resolveDependencies(plugins);
+
+      expect(result.validationErrors).toHaveLength(0);
+      expect(result.sortedPlugins.slice(0, 3)).toEqual(['c', 'b', 'a']);
+      expect(result.sortedPlugins[3]).toBe('d');
     });
   });
 

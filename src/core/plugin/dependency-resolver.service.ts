@@ -18,6 +18,103 @@ export interface DependencyError {
   message: string;
 }
 
+class MinHeap<T> {
+  private heap: T[];
+  private compare: (a: T, b: T) => number;
+
+  constructor(compare: (a: T, b: T) => number) {
+    this.heap = [];
+    this.compare = compare;
+  }
+
+  get size(): number {
+    return this.heap.length;
+  }
+
+  push(value: T): void {
+    this.heap.push(value);
+    this.bubbleUp(this.heap.length - 1);
+  }
+
+  pop(): T | undefined {
+    if (this.heap.length === 0) {
+      return undefined;
+    }
+
+    const min = this.heap[0];
+    const last = this.heap.pop()!;
+
+    if (this.heap.length > 0) {
+      this.heap[0] = last;
+      this.bubbleDown(0);
+    }
+
+    return min;
+  }
+
+  peek(): T | undefined {
+    return this.heap[0];
+  }
+
+  isEmpty(): boolean {
+    return this.heap.length === 0;
+  }
+
+  private bubbleUp(index: number): void {
+    while (index > 0) {
+      const parentIndex = Math.floor((index - 1) / 2);
+
+      if (this.compare(this.heap[index], this.heap[parentIndex]) >= 0) {
+        break;
+      }
+
+      [this.heap[index], this.heap[parentIndex]] = [
+        this.heap[parentIndex],
+        this.heap[index],
+      ];
+      index = parentIndex;
+    }
+  }
+
+  private bubbleDown(index: number): void {
+    const length = this.heap.length;
+
+    while (true) {
+      let smallestIndex = index;
+      const leftChildIndex = 2 * index + 1;
+      const rightChildIndex = 2 * index + 2;
+
+      if (
+        leftChildIndex < length &&
+        this.compare(this.heap[leftChildIndex], this.heap[smallestIndex]) < 0
+      ) {
+        smallestIndex = leftChildIndex;
+      }
+
+      if (
+        rightChildIndex < length &&
+        this.compare(this.heap[rightChildIndex], this.heap[smallestIndex]) < 0
+      ) {
+        smallestIndex = rightChildIndex;
+      }
+
+      if (smallestIndex === index) {
+        break;
+      }
+
+      [this.heap[index], this.heap[smallestIndex]] = [
+        this.heap[smallestIndex],
+        this.heap[index],
+      ];
+      index = smallestIndex;
+    }
+  }
+
+  toArray(): T[] {
+    return [...this.heap];
+  }
+}
+
 export class DependencyResolver {
   private plugins: Map<string, PluginDependencyConfig>;
 
@@ -92,28 +189,90 @@ export class DependencyResolver {
 
   private detectCircularDependencies(): DependencyError[] {
     const errors: DependencyError[] = [];
-    const visited = new Set<string>();
-    const recursionStack = new Set<string>();
 
     const enabledPlugins = Array.from(this.plugins.values())
       .filter(p => p.enabled)
       .map(p => p.name);
 
-    for (const pluginName of enabledPlugins) {
-      if (!visited.has(pluginName)) {
-        const cyclePath = this.dfsCycleDetection(
-          pluginName,
-          visited,
-          recursionStack,
-          [],
-        );
+    const indexMap = new Map<string, number>();
+    const lowLinkMap = new Map<string, number>();
+    const onStack = new Set<string>();
+    const stack: string[] = [];
+    let index = 0;
 
-        if (cyclePath) {
+    const sccs: string[][] = [];
+
+    const strongConnect = (pluginName: string): void => {
+      indexMap.set(pluginName, index);
+      lowLinkMap.set(pluginName, index);
+      index++;
+      stack.push(pluginName);
+      onStack.add(pluginName);
+
+      const config = this.plugins.get(pluginName);
+      const dependencies = config?.dependencies || [];
+
+      for (const depName of dependencies) {
+        const depConfig = this.plugins.get(depName);
+        if (!depConfig?.enabled) {
+          continue;
+        }
+
+        if (!indexMap.has(depName)) {
+          strongConnect(depName);
+          const newLow = Math.min(
+            lowLinkMap.get(pluginName)!,
+            lowLinkMap.get(depName)!,
+          );
+          lowLinkMap.set(pluginName, newLow);
+        } else if (onStack.has(depName)) {
+          const newLow = Math.min(
+            lowLinkMap.get(pluginName)!,
+            indexMap.get(depName)!,
+          );
+          lowLinkMap.set(pluginName, newLow);
+        }
+      }
+
+      if (lowLinkMap.get(pluginName) === indexMap.get(pluginName)) {
+        const component: string[] = [];
+        let w: string | undefined;
+        do {
+          w = stack.pop()!;
+          onStack.delete(w);
+          component.push(w);
+        } while (w !== pluginName);
+
+        sccs.push(component);
+      }
+    };
+
+    for (const pluginName of enabledPlugins) {
+      if (!indexMap.has(pluginName)) {
+        strongConnect(pluginName);
+      }
+    }
+
+    for (const component of sccs) {
+      if (component.length > 1) {
+        const sortedComponent = this.sortCycleByDependencyOrder(component);
+        errors.push({
+          type: 'CIRCULAR_DEPENDENCY',
+          plugin: sortedComponent[0],
+          cyclePath: sortedComponent,
+          message: `Circular dependency detected: ${sortedComponent.join(' → ')} → ${sortedComponent[0]}`,
+        });
+      } else if (component.length === 1) {
+        const pluginName = component[0];
+        const config = this.plugins.get(pluginName);
+        const dependencies = config?.dependencies || [];
+
+        if (dependencies.includes(pluginName)) {
           errors.push({
             type: 'CIRCULAR_DEPENDENCY',
-            plugin: cyclePath[0],
-            cyclePath: [...cyclePath],
-            message: `Circular dependency detected: ${cyclePath.join(' → ')} → ${cyclePath[0]}`,
+            plugin: pluginName,
+            cyclePath: [pluginName],
+            message: `Circular dependency detected: ${pluginName} → ${pluginName} (self-dependency)`,
           });
         }
       }
@@ -122,43 +281,72 @@ export class DependencyResolver {
     return errors;
   }
 
-  private dfsCycleDetection(
-    pluginName: string,
-    visited: Set<string>,
-    recursionStack: Set<string>,
-    path: string[],
-  ): string[] | null {
-    const config = this.plugins.get(pluginName);
-    if (!config || !config.enabled) {
-      return null;
+  private sortCycleByDependencyOrder(cycle: string[]): string[] {
+    if (cycle.length <= 1) {
+      return cycle;
     }
 
-    visited.add(pluginName);
-    recursionStack.add(pluginName);
-    path.push(pluginName);
+    const cycleSet = new Set(cycle);
+    const result: string[] = [];
+    const visited = new Set<string>();
 
-    const dependencies = config.dependencies || [];
+    const findOrder = (current: string): boolean => {
+      if (visited.has(current)) {
+        return false;
+      }
 
-    for (const depName of dependencies) {
-      if (!visited.has(depName)) {
-        const cycle = this.dfsCycleDetection(
-          depName,
-          visited,
-          recursionStack,
-          path,
-        );
-        if (cycle) {
-          return cycle;
+      visited.add(current);
+      result.push(current);
+
+      const config = this.plugins.get(current);
+      const dependencies = config?.dependencies || [];
+
+      for (const depName of dependencies) {
+        if (cycleSet.has(depName) && !visited.has(depName)) {
+          findOrder(depName);
         }
-      } else if (recursionStack.has(depName)) {
-        const cycleStartIndex = path.indexOf(depName);
-        return path.slice(cycleStartIndex);
+      }
+
+      return true;
+    };
+
+    const startNode = this.findCycleStart(cycle);
+    findOrder(startNode);
+
+    return result;
+  }
+
+  private findCycleStart(cycle: string[]): string {
+    const cycleSet = new Set(cycle);
+    const inDegreeInCycle = new Map<string, number>();
+
+    for (const pluginName of cycle) {
+      inDegreeInCycle.set(pluginName, 0);
+    }
+
+    for (const pluginName of cycle) {
+      const config = this.plugins.get(pluginName);
+      const dependencies = config?.dependencies || [];
+
+      for (const depName of dependencies) {
+        if (cycleSet.has(depName)) {
+          const current = inDegreeInCycle.get(depName) || 0;
+          inDegreeInCycle.set(depName, current + 1);
+        }
       }
     }
 
-    recursionStack.delete(pluginName);
-    path.pop();
-    return null;
+    let minInDegree = Infinity;
+    let startNode = cycle[0];
+
+    for (const [pluginName, degree] of inDegreeInCycle.entries()) {
+      if (degree < minInDegree) {
+        minInDegree = degree;
+        startNode = pluginName;
+      }
+    }
+
+    return startNode;
   }
 
   private topologicalSort(): string[] {
@@ -187,7 +375,9 @@ export class DependencyResolver {
       }
     }
 
-    const priorityQueue: { name: string; priority: number }[] = [];
+    const priorityQueue = new MinHeap<{ name: string; priority: number }>((a, b) => {
+      return a.priority - b.priority;
+    });
 
     for (const plugin of enabledPlugins) {
       const degree = inDegree.get(plugin.name) || 0;
@@ -199,12 +389,10 @@ export class DependencyResolver {
       }
     }
 
-    priorityQueue.sort((a, b) => a.priority - b.priority);
-
     const sortedPlugins: string[] = [];
 
-    while (priorityQueue.length > 0) {
-      const { name } = priorityQueue.shift()!;
+    while (!priorityQueue.isEmpty()) {
+      const { name } = priorityQueue.pop()!;
       sortedPlugins.push(name);
 
       const dependents = reverseAdjacency.get(name) || [];
@@ -219,7 +407,6 @@ export class DependencyResolver {
             name: dependent,
             priority: depConfig?.priority ?? 999,
           });
-          priorityQueue.sort((a, b) => a.priority - b.priority);
         }
       }
     }
@@ -263,3 +450,5 @@ export class PluginDependencyResolutionError extends Error {
     return this.errors.filter(e => e.type === 'CIRCULAR_DEPENDENCY');
   }
 }
+
+export { MinHeap };
