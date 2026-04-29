@@ -1,4 +1,4 @@
-import { DynamicModule, Module, Type } from '@nestjs/common';
+import { DynamicModule, Module, Type, Logger } from '@nestjs/common';
 import {
   pluginsConfig,
   isPluginEnabled,
@@ -9,6 +9,12 @@ import {
   PluginConfig,
 } from '../../plugins.config';
 import { PluginScannerService, DiscoveredPlugin, PluginModuleMap } from './plugin-scanner.service';
+import {
+  DependencyResolver,
+  DependencyError,
+  PluginDependencyConfig,
+  PluginDependencyResolutionError,
+} from './dependency-resolver.service';
 
 export interface PluginModuleMetadata {
   module: Type<any>;
@@ -90,26 +96,51 @@ export class PluginRegistryModule {
     console.log('[PluginRegistry] PluginRegistryModule.forRoot() called');
 
     let pluginMap: PluginModuleMap;
-    let useAutoDiscovery = false;
 
     if (plugins && Object.keys(plugins).length > 0) {
       console.log(`[PluginRegistry] Using explicitly provided plugins: ${Object.keys(plugins).join(', ')}`);
       pluginMap = plugins;
     } else {
       console.log('[PluginRegistry] No explicit plugins provided, starting auto-discovery...');
-      useAutoDiscovery = true;
       const discovery = this.discoverAndConfigurePlugins();
       pluginMap = discovery.pluginModuleMap;
     }
 
-    const enabledPlugins = getEnabledPlugins();
-    console.log(`[PluginRegistry] Enabled plugins (from config): ${enabledPlugins.join(', ')}`);
+    const allPluginConfigs: PluginDependencyConfig[] = [];
+    for (const [name, config] of Object.entries(pluginsConfig)) {
+      allPluginConfigs.push({
+        name: config.name,
+        enabled: config.enabled,
+        priority: config.priority,
+        dependencies: config.dependencies,
+      });
+    }
 
+    console.log(`[PluginRegistry] Validating plugin dependencies...`);
+
+    const resolutionResult = DependencyResolver.resolveDependencies(allPluginConfigs);
+
+    if (resolutionResult.validationErrors.length > 0) {
+      console.error('[PluginRegistry] =========================================');
+      console.error('[PluginRegistry] ERROR: Plugin dependency validation failed!');
+      console.error('[PluginRegistry] =========================================');
+
+      for (const error of resolutionResult.validationErrors) {
+        console.error(`[PluginRegistry]   - ${error.message}`);
+      }
+
+      console.error('[PluginRegistry] =========================================');
+
+      throw new PluginDependencyResolutionError(resolutionResult.validationErrors);
+    }
+
+    const sortedPluginNames = resolutionResult.sortedPlugins;
     const availablePlugins = Object.keys(pluginMap);
-    console.log(`[PluginRegistry] Available plugin modules: ${availablePlugins.join(', ')}`);
 
-    const pluginsToLoad = enabledPlugins.filter(name => pluginMap[name]);
-    console.log(`[PluginRegistry] Plugins to load: ${pluginsToLoad.length > 0 ? pluginsToLoad.join(', ') : '(none)'}`);
+    console.log(`[PluginRegistry] Available plugin modules: ${availablePlugins.join(', ')}`);
+    console.log(`[PluginRegistry] Dependency order: ${sortedPluginNames.join(' → ')}`);
+
+    const pluginsToLoad = sortedPluginNames.filter(name => pluginMap[name]);
 
     if (pluginsToLoad.length === 0 && availablePlugins.length > 0) {
       console.warn(`[PluginRegistry] Warning: No plugins enabled! Available: ${availablePlugins.join(', ')}`);
