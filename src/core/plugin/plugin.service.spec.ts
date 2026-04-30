@@ -2,7 +2,10 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { PluginService } from './plugin.service';
 import { PluginSyncService } from './services/plugin-sync.service';
 import { PluginCrudService } from './services/plugin-crud.service';
+import { PluginHotReloadService } from './services/plugin-hot-reload.service';
+import { PluginFileWatcher } from './services/plugin-file-watcher.service';
 import { PluginRegistryModule } from './plugin-registry.module';
+import { PluginLoadStatus, AllPluginsLoadStatus } from './plugin.types';
 import {
   pluginsConfig,
   isPluginEnabled,
@@ -32,6 +35,21 @@ const mockCrudService = {
   publishPlugin: jest.fn(),
   unpublishPlugin: jest.fn(),
   getConnectionStats: jest.fn(),
+};
+
+const mockHotReloadService = {
+  loadPlugin: jest.fn(),
+  unloadPlugin: jest.fn(),
+  reloadPlugin: jest.fn(),
+  reloadAllPlugins: jest.fn(),
+  getPluginLoadStatus: jest.fn(),
+  getAllPluginsLoadStatus: jest.fn(),
+};
+
+const mockFileWatcher = {
+  startWatching: jest.fn(),
+  stopWatching: jest.fn(),
+  isWatching: jest.fn(),
 };
 
 jest.mock('../../plugins.config', () => {
@@ -101,6 +119,14 @@ describe('PluginService', () => {
         {
           provide: PluginCrudService,
           useValue: mockCrudService,
+        },
+        {
+          provide: PluginHotReloadService,
+          useValue: mockHotReloadService,
+        },
+        {
+          provide: PluginFileWatcher,
+          useValue: mockFileWatcher,
         },
       ],
     }).compile();
@@ -363,6 +389,273 @@ describe('PluginService', () => {
 
       expect(mockCrudService.unpublishPlugin).toHaveBeenCalledWith(pluginName);
       expect(result).toEqual(mockResult);
+    });
+  });
+
+  describe('hot reload operations', () => {
+    it('loadPlugin should delegate to hotReloadService', async () => {
+      const pluginName = 'test-plugin';
+      const mockResult = {
+        success: true,
+        pluginName,
+        message: `Plugin "${pluginName}" loaded successfully`,
+        status: PluginLoadStatus.LOADED,
+        loadedAt: new Date(),
+      };
+      mockHotReloadService.loadPlugin.mockResolvedValue(mockResult);
+
+      const result = await service.loadPlugin(pluginName);
+
+      expect(mockHotReloadService.loadPlugin).toHaveBeenCalledWith(pluginName);
+      expect(result).toEqual(mockResult);
+    });
+
+    it('unloadPlugin should delegate to hotReloadService', async () => {
+      const pluginName = 'test-plugin';
+      const mockResult = {
+        success: true,
+        pluginName,
+        message: `Plugin "${pluginName}" unloaded successfully`,
+        status: PluginLoadStatus.NOT_LOADED,
+        unloadedAt: new Date(),
+      };
+      mockHotReloadService.unloadPlugin.mockResolvedValue(mockResult);
+
+      const result = await service.unloadPlugin(pluginName);
+
+      expect(mockHotReloadService.unloadPlugin).toHaveBeenCalledWith(pluginName);
+      expect(result).toEqual(mockResult);
+    });
+
+    it('reloadPlugin should delegate to hotReloadService', async () => {
+      const pluginName = 'test-plugin';
+      const mockResult = {
+        success: true,
+        pluginName,
+        message: `Plugin "${pluginName}" reloaded successfully`,
+        status: PluginLoadStatus.LOADED,
+      };
+      mockHotReloadService.reloadPlugin.mockResolvedValue(mockResult);
+
+      const result = await service.reloadPlugin(pluginName);
+
+      expect(mockHotReloadService.reloadPlugin).toHaveBeenCalledWith(pluginName);
+      expect(result).toEqual(mockResult);
+    });
+
+    it('reloadAllPlugins should delegate to hotReloadService', async () => {
+      const mockResults = [
+        {
+          success: true,
+          pluginName: 'cms',
+          message: 'Plugin "cms" reloaded successfully',
+          status: PluginLoadStatus.LOADED,
+        },
+        {
+          success: true,
+          pluginName: 'analytics',
+          message: 'Plugin "analytics" reloaded successfully',
+          status: PluginLoadStatus.LOADED,
+        },
+      ];
+      mockHotReloadService.reloadAllPlugins.mockResolvedValue(mockResults);
+
+      const result = await service.reloadAllPlugins();
+
+      expect(mockHotReloadService.reloadAllPlugins).toHaveBeenCalled();
+      expect(result).toEqual(mockResults);
+    });
+
+    it('getPluginLoadStatus should delegate to hotReloadService', () => {
+      const pluginName = 'cms';
+      const mockStatus = {
+        pluginName,
+        status: PluginLoadStatus.LOADED,
+        loadedAt: new Date(),
+        loadCount: 1,
+        unloadCount: 0,
+      };
+      mockHotReloadService.getPluginLoadStatus.mockReturnValue(mockStatus);
+
+      const result = service.getPluginLoadStatus(pluginName);
+
+      expect(mockHotReloadService.getPluginLoadStatus).toHaveBeenCalledWith(pluginName);
+      expect(result).toEqual(mockStatus);
+    });
+
+    it('getAllPluginsLoadStatus should delegate to hotReloadService', () => {
+      const mockStatus: AllPluginsLoadStatus = {
+        total: 3,
+        loaded: 2,
+        loading: 0,
+        unloading: 0,
+        notLoaded: 1,
+        error: 0,
+        plugins: [
+          {
+            pluginName: 'cms',
+            status: PluginLoadStatus.LOADED,
+            loadCount: 1,
+            unloadCount: 0,
+          },
+          {
+            pluginName: 'analytics',
+            status: PluginLoadStatus.LOADED,
+            loadCount: 1,
+            unloadCount: 0,
+          },
+          {
+            pluginName: 'member',
+            status: PluginLoadStatus.NOT_LOADED,
+            loadCount: 0,
+            unloadCount: 0,
+          },
+        ],
+      };
+      mockHotReloadService.getAllPluginsLoadStatus.mockReturnValue(mockStatus);
+
+      const result = service.getAllPluginsLoadStatus();
+
+      expect(mockHotReloadService.getAllPluginsLoadStatus).toHaveBeenCalled();
+      expect(result).toEqual(mockStatus);
+    });
+
+    it('startFileWatcher should delegate to fileWatcher', () => {
+      service.startFileWatcher();
+      expect(mockFileWatcher.startWatching).toHaveBeenCalled();
+    });
+
+    it('stopFileWatcher should delegate to fileWatcher', () => {
+      service.stopFileWatcher();
+      expect(mockFileWatcher.stopWatching).toHaveBeenCalled();
+    });
+
+    it('isFileWatcherRunning should delegate to fileWatcher', () => {
+      mockFileWatcher.isWatching.mockReturnValue(true);
+      const result = service.isFileWatcherRunning();
+      expect(mockFileWatcher.isWatching).toHaveBeenCalled();
+      expect(result).toBe(true);
+    });
+  });
+
+  describe('hot reload boundary scenarios', () => {
+    it('loadPlugin should handle already loaded plugin', async () => {
+      const pluginName = 'test-plugin';
+      const mockResult = {
+        success: true,
+        pluginName,
+        message: `Plugin "${pluginName}" is already loaded`,
+        status: PluginLoadStatus.LOADED,
+      };
+      mockHotReloadService.loadPlugin.mockResolvedValue(mockResult);
+
+      const result = await service.loadPlugin(pluginName);
+
+      expect(result.success).toBe(true);
+      expect(result.status).toBe(PluginLoadStatus.LOADED);
+    });
+
+    it('loadPlugin should handle disabled plugin', async () => {
+      const pluginName = 'test-plugin';
+      const mockResult = {
+        success: false,
+        pluginName,
+        message: `Plugin "${pluginName}" is disabled`,
+        status: PluginLoadStatus.ERROR,
+        error: 'PLUGIN_DISABLED',
+      };
+      mockHotReloadService.loadPlugin.mockResolvedValue(mockResult);
+
+      const result = await service.loadPlugin(pluginName);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('PLUGIN_DISABLED');
+    });
+
+    it('unloadPlugin should handle not loaded plugin', async () => {
+      const pluginName = 'test-plugin';
+      const mockResult = {
+        success: true,
+        pluginName,
+        message: `Plugin "${pluginName}" is not loaded`,
+        status: PluginLoadStatus.NOT_LOADED,
+      };
+      mockHotReloadService.unloadPlugin.mockResolvedValue(mockResult);
+
+      const result = await service.unloadPlugin(pluginName);
+
+      expect(result.success).toBe(true);
+      expect(result.status).toBe(PluginLoadStatus.NOT_LOADED);
+    });
+
+    it('unloadPlugin should handle plugin with dependents', async () => {
+      const pluginName = 'test-plugin';
+      const mockResult = {
+        success: false,
+        pluginName,
+        message: `Cannot unload plugin "${pluginName}": it is depended on by dependent-plugin`,
+        status: PluginLoadStatus.LOADED,
+        error: 'PLUGIN_HAS_DEPENDENTS',
+      };
+      mockHotReloadService.unloadPlugin.mockResolvedValue(mockResult);
+
+      const result = await service.unloadPlugin(pluginName);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('PLUGIN_HAS_DEPENDENTS');
+    });
+
+    it('reloadPlugin should handle non-existent plugin', async () => {
+      const pluginName = 'non-existent-plugin';
+      const mockResult = {
+        success: false,
+        pluginName,
+        message: `Plugin "${pluginName}" not found`,
+        status: PluginLoadStatus.ERROR,
+        error: 'PLUGIN_NOT_FOUND',
+      };
+      mockHotReloadService.reloadPlugin.mockResolvedValue(mockResult);
+
+      const result = await service.reloadPlugin(pluginName);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('PLUGIN_NOT_FOUND');
+    });
+
+    it('getPluginLoadStatus should return undefined for non-existent plugin', () => {
+      const pluginName = 'non-existent-plugin';
+      mockHotReloadService.getPluginLoadStatus.mockReturnValue(undefined);
+
+      const result = service.getPluginLoadStatus(pluginName);
+
+      expect(result).toBeUndefined();
+    });
+
+    it('reloadAllPlugins should handle partial failures', async () => {
+      const mockResults = [
+        {
+          success: true,
+          pluginName: 'cms',
+          message: 'Plugin "cms" reloaded successfully',
+          status: PluginLoadStatus.LOADED,
+        },
+        {
+          success: false,
+          pluginName: 'member',
+          message: 'Plugin "member" is disabled',
+          status: PluginLoadStatus.ERROR,
+          error: 'PLUGIN_DISABLED',
+        },
+      ];
+      mockHotReloadService.reloadAllPlugins.mockResolvedValue(mockResults);
+
+      const results = await service.reloadAllPlugins();
+
+      const successCount = results.filter(r => r.success).length;
+      const errorCount = results.filter(r => !r.success).length;
+
+      expect(successCount).toBe(1);
+      expect(errorCount).toBe(1);
     });
   });
 });

@@ -1,7 +1,16 @@
 import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
-import { PluginConfig } from './plugin.types';
+import {
+  PluginConfig,
+  PluginLoadResult,
+  PluginUnloadResult,
+  PluginReloadResult,
+  PluginLoadStatusInfo,
+  AllPluginsLoadStatus,
+} from './plugin.types';
 import { PluginSyncService } from './services/plugin-sync.service';
 import { PluginCrudService } from './services/plugin-crud.service';
+import { PluginHotReloadService } from './services/plugin-hot-reload.service';
+import { PluginFileWatcher } from './services/plugin-file-watcher.service';
 
 @Injectable()
 export class PluginService implements OnModuleInit {
@@ -10,6 +19,8 @@ export class PluginService implements OnModuleInit {
   constructor(
     private readonly syncService: PluginSyncService,
     private readonly crudService: PluginCrudService,
+    private readonly hotReloadService: PluginHotReloadService,
+    private readonly fileWatcher: PluginFileWatcher,
   ) {}
 
   async onModuleInit() {
@@ -91,5 +102,41 @@ export class PluginService implements OnModuleInit {
     activePlugins: number;
   } {
     return this.crudService.getConnectionStats();
+  }
+
+  async loadPlugin(pluginName: string): Promise<PluginLoadResult> {
+    return this.hotReloadService.loadPlugin(pluginName);
+  }
+
+  async unloadPlugin(pluginName: string): Promise<PluginUnloadResult> {
+    return this.hotReloadService.unloadPlugin(pluginName);
+  }
+
+  async reloadPlugin(pluginName: string): Promise<PluginReloadResult> {
+    return this.hotReloadService.reloadPlugin(pluginName);
+  }
+
+  async reloadAllPlugins(): Promise<PluginReloadResult[]> {
+    return this.hotReloadService.reloadAllPlugins();
+  }
+
+  getPluginLoadStatus(pluginName: string): PluginLoadStatusInfo | undefined {
+    return this.hotReloadService.getPluginLoadStatus(pluginName);
+  }
+
+  getAllPluginsLoadStatus(): AllPluginsLoadStatus {
+    return this.hotReloadService.getAllPluginsLoadStatus();
+  }
+
+  startFileWatcher(): void {
+    this.fileWatcher.startWatching();
+  }
+
+  stopFileWatcher(): void {
+    this.fileWatcher.stopWatching();
+  }
+
+  isFileWatcherRunning(): boolean {
+    return this.fileWatcher.isWatching();
   }
 }

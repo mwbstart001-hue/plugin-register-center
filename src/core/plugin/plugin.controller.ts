@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Delete, Param, Body, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Param, Body, UseGuards, NotFoundException } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { PluginService } from './plugin.service';
 import { PluginHealthMonitorService } from './plugin-health-monitor.service';
@@ -177,6 +177,75 @@ export class PluginController {
       success: true,
       data: updated,
       message: `Plugin "${pluginName}" unpublished successfully`,
+    };
+  }
+
+  @Get('load-status')
+  @RequirePermissions('plugin:read')
+  getAllPluginsLoadStatus() {
+    const status = this.pluginService.getAllPluginsLoadStatus();
+    return {
+      success: true,
+      data: status,
+    };
+  }
+
+  @Get(':pluginName/load-status')
+  @RequirePermissions('plugin:read')
+  getPluginLoadStatus(@Param('pluginName') pluginName: string) {
+    const status = this.pluginService.getPluginLoadStatus(pluginName);
+    if (!status) {
+      throw new NotFoundException(`Plugin "${pluginName}" load status not found`);
+    }
+    return {
+      success: true,
+      data: status,
+    };
+  }
+
+  @Post(':pluginName/load')
+  @RequirePermissions('plugin:update')
+  async loadPlugin(@Param('pluginName') pluginName: string) {
+    const result = await this.pluginService.loadPlugin(pluginName);
+    return {
+      success: result.success,
+      data: result,
+      message: result.message,
+    };
+  }
+
+  @Post(':pluginName/unload')
+  @RequirePermissions('plugin:update')
+  async unloadPlugin(@Param('pluginName') pluginName: string) {
+    const result = await this.pluginService.unloadPlugin(pluginName);
+    return {
+      success: result.success,
+      data: result,
+      message: result.message,
+    };
+  }
+
+  @Post(':pluginName/reload')
+  @RequirePermissions('plugin:update')
+  async reloadPlugin(@Param('pluginName') pluginName: string) {
+    const result = await this.pluginService.reloadPlugin(pluginName);
+    return {
+      success: result.success,
+      data: result,
+      message: result.message,
+    };
+  }
+
+  @Post('reload-all')
+  @RequirePermissions('plugin:update')
+  async reloadAllPlugins() {
+    const results = await this.pluginService.reloadAllPlugins();
+    const successCount = results.filter(r => r.success).length;
+    const totalCount = results.length;
+    return {
+      success: successCount === totalCount,
+      data: results,
+      message: `Reloaded ${successCount}/${totalCount} plugins`,
     };
   }
 }

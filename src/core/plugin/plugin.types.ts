@@ -61,3 +61,87 @@ export interface HealthCheckEvent {
   status: HealthStatus;
   timestamp: string;
 }
+
+export enum PluginLoadStatus {
+  NOT_LOADED = 'not_loaded',
+  LOADED = 'loaded',
+  LOADING = 'loading',
+  UNLOADING = 'unloading',
+  ERROR = 'error',
+}
+
+export interface PluginLoadResult {
+  success: boolean;
+  pluginName: string;
+  message: string;
+  status: PluginLoadStatus;
+  error?: string;
+  loadedAt?: Date;
+}
+
+export interface PluginUnloadResult {
+  success: boolean;
+  pluginName: string;
+  message: string;
+  status: PluginLoadStatus;
+  error?: string;
+  unloadedAt?: Date;
+}
+
+export interface PluginReloadResult {
+  success: boolean;
+  pluginName: string;
+  message: string;
+  status: PluginLoadStatus;
+  unloadResult?: PluginUnloadResult;
+  loadResult?: PluginLoadResult;
+  error?: string;
+}
+
+export interface PluginLoadStatusInfo {
+  pluginName: string;
+  status: PluginLoadStatus;
+  loadedAt?: Date;
+  lastReloadedAt?: Date;
+  error?: string;
+  loadCount: number;
+  unloadCount: number;
+}
+
+export interface AllPluginsLoadStatus {
+  total: number;
+  loaded: number;
+  loading: number;
+  unloading: number;
+  notLoaded: number;
+  error: number;
+  plugins: PluginLoadStatusInfo[];
+}
+
+export interface FileChangeEvent {
+  type: 'add' | 'change' | 'unlink';
+  path: string;
+  pluginName: string;
+  timestamp: Date;
+}
+
+export enum PluginHotReloadEventType {
+  PLUGIN_LOADED = 'plugin:loaded',
+  PLUGIN_UNLOADED = 'plugin:unloaded',
+  PLUGIN_RELOADED = 'plugin:reloaded',
+  PLUGIN_LOAD_ERROR = 'plugin:load_error',
+  PLUGIN_DETECTED = 'plugin:detected',
+  PLUGIN_REMOVED = 'plugin:removed',
+}
+
+export interface PluginHotReloadEvent {
+  eventType: PluginHotReloadEventType;
+  pluginName: string;
+  timestamp: string;
+  details: {
+    status?: PluginLoadStatus;
+    message?: string;
+    error?: string;
+    previousStatus?: PluginLoadStatus;
+  };
+}

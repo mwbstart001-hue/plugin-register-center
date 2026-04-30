@@ -9,6 +9,8 @@ import { PluginStateService } from './services/plugin-state.service';
 import { PluginEventService } from './services/plugin-event.service';
 import { PluginSyncService } from './services/plugin-sync.service';
 import { PluginCrudService } from './services/plugin-crud.service';
+import { PluginHotReloadService } from './services/plugin-hot-reload.service';
+import { PluginFileWatcher } from './services/plugin-file-watcher.service';
 import { PluginController } from './plugin.controller';
 import { PluginVersionController } from './plugin-version.controller';
 import { Plugin, PluginVersion } from '../entities';
@@ -28,6 +30,8 @@ import { Plugin, PluginVersion } from '../entities';
     PluginEventService,
     PluginSyncService,
     PluginCrudService,
+    PluginHotReloadService,
+    PluginFileWatcher,
   ],
   exports: [
     PluginService,
@@ -37,6 +41,8 @@ import { Plugin, PluginVersion } from '../entities';
     PluginEventService,
     PluginSyncService,
     PluginCrudService,
+    PluginHotReloadService,
+    PluginFileWatcher,
   ],
 })
 export class PluginModule {}
