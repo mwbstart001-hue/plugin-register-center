@@ -4,8 +4,16 @@ import { PluginSyncService } from './services/plugin-sync.service';
 import { PluginCrudService } from './services/plugin-crud.service';
 import { PluginHotReloadService } from './services/plugin-hot-reload.service';
 import { PluginFileWatcher } from './services/plugin-file-watcher.service';
+import { PluginBatchService } from './services/plugin-batch.service';
 import { PluginRegistryModule } from './plugin-registry.module';
-import { PluginLoadStatus, AllPluginsLoadStatus } from './plugin.types';
+import {
+  PluginLoadStatus,
+  AllPluginsLoadStatus,
+  BatchOperationType,
+  BatchOperationResult,
+  PluginConfig,
+  PluginReloadResult,
+} from './plugin.types';
 import {
   pluginsConfig,
   isPluginEnabled,
@@ -50,6 +58,13 @@ const mockFileWatcher = {
   startWatching: jest.fn(),
   stopWatching: jest.fn(),
   isWatching: jest.fn(),
+};
+
+const mockBatchService = {
+  batchEnable: jest.fn(),
+  batchDisable: jest.fn(),
+  batchUnpublish: jest.fn(),
+  batchReload: jest.fn(),
 };
 
 jest.mock('../../plugins.config', () => {
@@ -127,6 +142,10 @@ describe('PluginService', () => {
         {
           provide: PluginFileWatcher,
           useValue: mockFileWatcher,
+        },
+        {
+          provide: PluginBatchService,
+          useValue: mockBatchService,
         },
       ],
     }).compile();
@@ -656,6 +675,120 @@ describe('PluginService', () => {
 
       expect(successCount).toBe(1);
       expect(errorCount).toBe(1);
+    });
+  });
+
+  describe('batch operations', () => {
+    it('batchEnable should delegate to batchService', async () => {
+      const pluginNames = ['cms', 'analytics'];
+      const mockResult: BatchOperationResult<PluginConfig> = {
+        operation: BatchOperationType.ENABLE,
+        total: 2,
+        successCount: 2,
+        failedCount: 0,
+        success: true,
+        results: pluginNames.map(name => ({
+          pluginName: name,
+          success: true,
+          data: { name, enabled: true, priority: 1, dependencies: [] },
+        })),
+        successfulPlugins: pluginNames,
+        failedPlugins: [],
+      };
+      mockBatchService.batchEnable.mockResolvedValue(mockResult);
+
+      const result = await service.batchEnable(pluginNames);
+
+      expect(mockBatchService.batchEnable).toHaveBeenCalledWith(pluginNames);
+      expect(result).toEqual(mockResult);
+    });
+
+    it('batchDisable should delegate to batchService', async () => {
+      const pluginNames = ['cms', 'member'];
+      const mockResult: BatchOperationResult<PluginConfig> = {
+        operation: BatchOperationType.DISABLE,
+        total: 2,
+        successCount: 2,
+        failedCount: 0,
+        success: true,
+        results: [],
+        successfulPlugins: pluginNames,
+        failedPlugins: [],
+      };
+      mockBatchService.batchDisable.mockResolvedValue(mockResult);
+
+      const result = await service.batchDisable(pluginNames);
+
+      expect(mockBatchService.batchDisable).toHaveBeenCalledWith(pluginNames);
+      expect(result).toEqual(mockResult);
+    });
+
+    it('batchUnpublish should delegate to batchService', async () => {
+      const pluginNames = ['cms', 'analytics'];
+      const mockResult: BatchOperationResult<PluginConfig> = {
+        operation: BatchOperationType.UNPUBLISH,
+        total: 2,
+        successCount: 2,
+        failedCount: 0,
+        success: true,
+        results: [],
+        successfulPlugins: pluginNames,
+        failedPlugins: [],
+      };
+      mockBatchService.batchUnpublish.mockResolvedValue(mockResult);
+
+      const result = await service.batchUnpublish(pluginNames);
+
+      expect(mockBatchService.batchUnpublish).toHaveBeenCalledWith(pluginNames);
+      expect(result).toEqual(mockResult);
+    });
+
+    it('batchReload should delegate to batchService', async () => {
+      const pluginNames = ['cms', 'analytics'];
+      const mockResult: BatchOperationResult<PluginReloadResult> = {
+        operation: BatchOperationType.RELOAD,
+        total: 2,
+        successCount: 2,
+        failedCount: 0,
+        success: true,
+        results: [],
+        successfulPlugins: pluginNames,
+        failedPlugins: [],
+      };
+      mockBatchService.batchReload.mockResolvedValue(mockResult);
+
+      const result = await service.batchReload(pluginNames);
+
+      expect(mockBatchService.batchReload).toHaveBeenCalledWith(pluginNames);
+      expect(result).toEqual(mockResult);
+    });
+
+    it('batchEnable should handle partial success', async () => {
+      const pluginNames = ['cms', 'non-existent', 'analytics'];
+      const mockResult: BatchOperationResult<PluginConfig> = {
+        operation: BatchOperationType.ENABLE,
+        total: 3,
+        successCount: 2,
+        failedCount: 1,
+        success: false,
+        results: [
+          { pluginName: 'cms', success: true },
+          { pluginName: 'non-existent', success: false, error: 'Plugin not found' },
+          { pluginName: 'analytics', success: true },
+        ],
+        successfulPlugins: ['cms', 'analytics'],
+        failedPlugins: ['non-existent'],
+      };
+      mockBatchService.batchEnable.mockResolvedValue(mockResult);
+
+      const result = await service.batchEnable(pluginNames);
+
+      expect(result.total).toBe(3);
+      expect(result.successCount).toBe(2);
+      expect(result.failedCount).toBe(1);
+      expect(result.success).toBe(false);
+      expect(result.successfulPlugins).toEqual(['cms', 'analytics']);
+      expect(result.failedPlugins).toEqual(['non-existent']);
     });
   });
 });
