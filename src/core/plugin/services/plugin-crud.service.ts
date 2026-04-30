@@ -24,6 +24,7 @@ import { PluginRegistryModule } from '../plugin-registry.module';
 import {
   PluginEventType,
   PluginState,
+  PluginEventDetails,
 } from '../../../modules/websocket/types/websocket.types';
 import { VersionBumpType } from '../dto/plugin-version.dto';
 import { PluginStateService } from './plugin-state.service';
@@ -70,14 +71,7 @@ export class PluginCrudService {
     const isActive = PluginRegistryModule.isPluginActive(pluginName);
     const metadata = PluginRegistryModule.getPluginMetadata(pluginName);
 
-    let dbPlugin: Plugin | null = null;
-    try {
-      dbPlugin = await this.pluginRepository.findOne({
-        where: { name: pluginName, isDeleted: false },
-      });
-    } catch (e) {
-      // Ignore DB errors for status
-    }
+    const dbPlugin = await this.findDbPlugin(pluginName);
 
     return {
       name: pluginName,
@@ -157,15 +151,7 @@ export class PluginCrudService {
       throw new NotFoundException(`Plugin "${pluginName}" not found`);
     }
 
-    const dbPlugin = await this.pluginRepository.findOne({
-      where: { name: pluginName, isDeleted: false },
-    });
-
-    if (!dbPlugin) {
-      throw new NotFoundException(
-        `Plugin "${pluginName}" not found in database`,
-      );
-    }
+    const dbPlugin = await this.findDbPluginOrThrow(pluginName);
 
     const previousState = this.stateService.buildPluginState(originalConfig);
 
@@ -228,12 +214,8 @@ export class PluginCrudService {
       throw new NotFoundException(`Plugin "${pluginName}" not found`);
     }
 
-    const dbPlugin = await this.pluginRepository.findOne({
-      where: { name: pluginName, isDeleted: false },
-    });
-
+    const dbPlugin = await this.findDbPlugin(pluginName);
     const previousState = this.stateService.buildPluginState(config);
-
     const deleted = deletePluginConfig(pluginName);
 
     if (!deleted) {
@@ -250,187 +232,29 @@ export class PluginCrudService {
         PluginEventType.DELETED,
         dbPlugin.id,
         pluginName,
-        {
-          previousState,
-        },
+        { previousState },
       );
     } else {
-      this.logger.warn(`Plugin ${pluginName} not found in database, skipping event emission`);
+      this.warnDbPluginNotFound(pluginName);
     }
 
     this.logger.log(`Plugin deleted: ${pluginName}`);
   }
 
   async enablePlugin(pluginName: string): Promise<PluginConfig> {
-    const originalConfig = getPluginConfig(pluginName);
-
-    if (!originalConfig) {
-      throw new NotFoundException(`Plugin "${pluginName}" not found`);
-    }
-
-    if (originalConfig.enabled) {
-      return originalConfig;
-    }
-
-    const previousState = this.stateService.buildPluginState(originalConfig);
-
-    const updated = setPluginEnabled(pluginName, true);
-
-    if (!updated) {
-      throw new NotFoundException(`Plugin "${pluginName}" not found`);
-    }
-
-    const dbPlugin = await this.pluginRepository.findOne({
-      where: { name: pluginName, isDeleted: false },
-    });
-
-    if (dbPlugin) {
-      await this.pluginRepository.update(
-        { id: dbPlugin.id },
-        { enabled: true },
-      );
-    }
-
-    const currentState = this.stateService.buildPluginState(updated);
-
-    if (dbPlugin) {
-      this.eventService.emitPluginEvent(
-        PluginEventType.ENABLED,
-        dbPlugin.id,
-        pluginName,
-        {
-          previousState,
-          currentState,
-          changedFields: ['enabled'],
-        },
-      );
-    } else {
-      this.logger.warn(`Plugin ${pluginName} not found in database, skipping event emission`);
-    }
-
-    this.logger.log(`Plugin enabled: ${pluginName}`);
-    return updated;
+    return this.toggleEnabledState(pluginName, true);
   }
 
   async disablePlugin(pluginName: string): Promise<PluginConfig> {
-    const originalConfig = getPluginConfig(pluginName);
-
-    if (!originalConfig) {
-      throw new NotFoundException(`Plugin "${pluginName}" not found`);
-    }
-
-    if (!originalConfig.enabled) {
-      return originalConfig;
-    }
-
-    const previousState = this.stateService.buildPluginState(originalConfig);
-
-    const updated = setPluginEnabled(pluginName, false);
-
-    if (!updated) {
-      throw new NotFoundException(`Plugin "${pluginName}" not found`);
-    }
-
-    const dbPlugin = await this.pluginRepository.findOne({
-      where: { name: pluginName, isDeleted: false },
-    });
-
-    if (dbPlugin) {
-      await this.pluginRepository.update(
-        { id: dbPlugin.id },
-        { enabled: false },
-      );
-    }
-
-    const currentState = this.stateService.buildPluginState(updated);
-
-    if (dbPlugin) {
-      this.eventService.emitPluginEvent(
-        PluginEventType.DISABLED,
-        dbPlugin.id,
-        pluginName,
-        {
-          previousState,
-          currentState,
-          changedFields: ['enabled'],
-        },
-      );
-    } else {
-      this.logger.warn(`Plugin ${pluginName} not found in database, skipping event emission`);
-    }
-
-    this.logger.log(`Plugin disabled: ${pluginName}`);
-    return updated;
+    return this.toggleEnabledState(pluginName, false);
   }
 
   async publishPlugin(pluginName: string): Promise<PluginConfig> {
-    const originalConfig = getPluginConfig(pluginName);
-
-    if (!originalConfig) {
-      throw new NotFoundException(`Plugin "${pluginName}" not found`);
-    }
-
-    const dbPlugin = await this.pluginRepository.findOne({
-      where: { name: pluginName, isDeleted: false },
-    });
-
-    const previousState = this.stateService.buildPluginState(originalConfig);
-    previousState.active = false;
-
-    const currentState = { ...previousState, active: true };
-
-    if (dbPlugin) {
-      this.eventService.emitPluginEvent(
-        PluginEventType.PUBLISHED,
-        dbPlugin.id,
-        pluginName,
-        {
-          previousState,
-          currentState,
-          changedFields: ['active'],
-        },
-      );
-    } else {
-      this.logger.warn(`Plugin ${pluginName} not found in database, skipping event emission`);
-    }
-
-    this.logger.log(`Plugin published: ${pluginName}`);
-    return originalConfig;
+    return this.toggleActiveState(pluginName, true);
   }
 
   async unpublishPlugin(pluginName: string): Promise<PluginConfig> {
-    const config = getPluginConfig(pluginName);
-
-    if (!config) {
-      throw new NotFoundException(`Plugin "${pluginName}" not found`);
-    }
-
-    const dbPlugin = await this.pluginRepository.findOne({
-      where: { name: pluginName, isDeleted: false },
-    });
-
-    const previousState = this.stateService.buildPluginState(config);
-    previousState.active = true;
-
-    const currentState = { ...previousState, active: false };
-
-    if (dbPlugin) {
-      this.eventService.emitPluginEvent(
-        PluginEventType.UNPUBLISHED,
-        dbPlugin.id,
-        pluginName,
-        {
-          previousState,
-          currentState,
-          changedFields: ['active'],
-        },
-      );
-    } else {
-      this.logger.warn(`Plugin ${pluginName} not found in database, skipping event emission`);
-    }
-
-    this.logger.log(`Plugin unpublished: ${pluginName}`);
-    return config;
+    return this.toggleActiveState(pluginName, false);
   }
 
   getConnectionStats(): {
@@ -447,5 +271,119 @@ export class PluginCrudService {
       totalSubscriptions: 0,
       activePlugins: 0,
     };
+  }
+
+  private async findDbPlugin(pluginName: string): Promise<Plugin | null> {
+    return this.pluginRepository.findOne({
+      where: { name: pluginName, isDeleted: false },
+    });
+  }
+
+  private async findDbPluginOrThrow(pluginName: string): Promise<Plugin> {
+    const dbPlugin = await this.findDbPlugin(pluginName);
+    if (!dbPlugin) {
+      throw new NotFoundException(
+        `Plugin "${pluginName}" not found in database`,
+      );
+    }
+    return dbPlugin;
+  }
+
+  private warnDbPluginNotFound(pluginName: string): void {
+    this.logger.warn(
+      `Plugin ${pluginName} not found in database, skipping event emission`,
+    );
+  }
+
+  private emitStateChangeEvent(
+    dbPlugin: Plugin | null,
+    pluginName: string,
+    eventType: PluginEventType,
+    details: PluginEventDetails,
+  ): void {
+    if (dbPlugin) {
+      this.eventService.emitPluginEvent(
+        eventType,
+        dbPlugin.id,
+        pluginName,
+        details,
+      );
+    } else {
+      this.warnDbPluginNotFound(pluginName);
+    }
+  }
+
+  private async toggleEnabledState(
+    pluginName: string,
+    enable: boolean,
+  ): Promise<PluginConfig> {
+    const originalConfig = getPluginConfig(pluginName);
+
+    if (!originalConfig) {
+      throw new NotFoundException(`Plugin "${pluginName}" not found`);
+    }
+
+    if (originalConfig.enabled === enable) {
+      return originalConfig;
+    }
+
+    const previousState = this.stateService.buildPluginState(originalConfig);
+    const updated = setPluginEnabled(pluginName, enable);
+
+    if (!updated) {
+      throw new NotFoundException(`Plugin "${pluginName}" not found`);
+    }
+
+    const dbPlugin = await this.findDbPlugin(pluginName);
+
+    if (dbPlugin) {
+      await this.pluginRepository.update(
+        { id: dbPlugin.id },
+        { enabled: enable },
+      );
+    }
+
+    const currentState = this.stateService.buildPluginState(updated);
+    const eventType = enable ? PluginEventType.ENABLED : PluginEventType.DISABLED;
+
+    this.emitStateChangeEvent(dbPlugin, pluginName, eventType, {
+      previousState,
+      currentState,
+      changedFields: ['enabled'],
+    });
+
+    const action = enable ? 'enabled' : 'disabled';
+    this.logger.log(`Plugin ${action}: ${pluginName}`);
+
+    return updated;
+  }
+
+  private async toggleActiveState(
+    pluginName: string,
+    active: boolean,
+  ): Promise<PluginConfig> {
+    const originalConfig = getPluginConfig(pluginName);
+
+    if (!originalConfig) {
+      throw new NotFoundException(`Plugin "${pluginName}" not found`);
+    }
+
+    const dbPlugin = await this.findDbPlugin(pluginName);
+    const previousState = this.stateService.buildPluginState(originalConfig);
+    previousState.active = !active;
+
+    const currentState = { ...previousState, active };
+    const eventType = active ? PluginEventType.PUBLISHED : PluginEventType.UNPUBLISHED;
+
+    this.emitStateChangeEvent(dbPlugin, pluginName, eventType, {
+      previousState,
+      currentState,
+      changedFields: ['active'],
+    });
+
+    const action = active ? 'published' : 'unpublished';
+    this.logger.log(`Plugin ${action}: ${pluginName}`);
+
+    return originalConfig;
   }
 }
