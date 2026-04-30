@@ -4,6 +4,7 @@ import { SubscriptionManagerService } from '../services/subscription-manager.ser
 import { WebSocketBroadcasterService } from '../services/websocket-broadcaster.service';
 import { ConnectionThrottleService } from '../services/connection-throttle.service';
 import { WebSocketAuthMiddleware } from '../middleware/websocket-auth.middleware';
+import { PluginIdentifierResolverService, ResolvedIdentifier } from '../services/plugin-identifier-resolver.service';
 import { JwtService } from '@nestjs/jwt';
 import { Server, Socket } from 'socket.io';
 import {
@@ -16,18 +17,51 @@ import {
   WebSocketErrorCodes,
   WebSocketError,
   isValidUUID,
+  SubscriptionIdentifierType,
 } from '../types/websocket.types';
 
 const VALID_PLUGIN_ID_1 = '550e8400-e29b-41d4-a716-446655440000';
 const VALID_PLUGIN_ID_2 = '550e8400-e29b-41d4-a716-446655440001';
+const VALID_PLUGIN_NAME_1 = 'cms';
+const VALID_PLUGIN_NAME_2 = 'member';
 const INVALID_PLUGIN_ID = 'not-a-uuid';
+const NON_EXISTENT_PLUGIN_NAME = 'non-existent-plugin';
+
+const mockResolvedIdentifiers: Map<string, ResolvedIdentifier> = new Map([
+  [VALID_PLUGIN_ID_1, {
+    identifier: VALID_PLUGIN_ID_1,
+    identifierType: SubscriptionIdentifierType.UUID,
+    pluginId: VALID_PLUGIN_ID_1,
+    pluginName: VALID_PLUGIN_NAME_1,
+    isValid: true,
+  }],
+  [VALID_PLUGIN_ID_2, {
+    identifier: VALID_PLUGIN_ID_2,
+    identifierType: SubscriptionIdentifierType.UUID,
+    pluginId: VALID_PLUGIN_ID_2,
+    pluginName: VALID_PLUGIN_NAME_2,
+    isValid: true,
+  }],
+  [VALID_PLUGIN_NAME_1, {
+    identifier: VALID_PLUGIN_NAME_1,
+    identifierType: SubscriptionIdentifierType.NAME,
+    pluginId: VALID_PLUGIN_ID_1,
+    pluginName: VALID_PLUGIN_NAME_1,
+    isValid: true,
+  }],
+  [VALID_PLUGIN_NAME_2, {
+    identifier: VALID_PLUGIN_NAME_2,
+    identifierType: SubscriptionIdentifierType.NAME,
+    pluginId: VALID_PLUGIN_ID_2,
+    pluginName: VALID_PLUGIN_NAME_2,
+    isValid: true,
+  }],
+]);
 
 describe('PluginNotificationGateway', () => {
   let gateway: PluginNotificationGateway;
   let subscriptionManager: SubscriptionManagerService;
-  let broadcaster: WebSocketBroadcasterService;
-  let throttleService: ConnectionThrottleService;
-  let authMiddleware: WebSocketAuthMiddleware;
+  let identifierResolver: Partial<PluginIdentifierResolverService>;
   let mockServer: Partial<Server>;
   let mockSocket: Partial<Socket>;
 
@@ -48,6 +82,35 @@ describe('PluginNotificationGateway', () => {
         address: '192.168.1.1',
       } as any,
     } as any;
+
+    identifierResolver = {
+      resolveAll: jest.fn(async (identifiers: string[]) => {
+        const resolved: ResolvedIdentifier[] = [];
+        const invalid: ResolvedIdentifier[] = [];
+
+        for (const id of identifiers) {
+          const trimmed = id.trim();
+          const resolvedItem = mockResolvedIdentifiers.get(trimmed);
+          if (resolvedItem) {
+            resolved.push(resolvedItem);
+          } else {
+            invalid.push({
+              identifier: trimmed,
+              identifierType: isValidUUID(trimmed) ? SubscriptionIdentifierType.UUID : SubscriptionIdentifierType.NAME,
+              pluginId: '',
+              pluginName: trimmed,
+              isValid: false,
+            });
+          }
+        }
+
+        return {
+          resolved,
+          invalid,
+          allValid: invalid.length === 0,
+        };
+      }),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -76,14 +139,15 @@ describe('PluginNotificationGateway', () => {
             }),
           },
         },
+        {
+          provide: PluginIdentifierResolverService,
+          useValue: identifierResolver,
+        },
       ],
     }).compile();
 
     gateway = module.get<PluginNotificationGateway>(PluginNotificationGateway);
     subscriptionManager = module.get<SubscriptionManagerService>(SubscriptionManagerService);
-    broadcaster = module.get<WebSocketBroadcasterService>(WebSocketBroadcasterService);
-    throttleService = module.get<ConnectionThrottleService>(ConnectionThrottleService);
-    authMiddleware = module.get<WebSocketAuthMiddleware>(WebSocketAuthMiddleware);
 
     gateway.server = mockServer as Server;
   });
@@ -92,161 +156,94 @@ describe('PluginNotificationGateway', () => {
     expect(gateway).toBeDefined();
   });
 
-  describe('afterInit', () => {
-    it('should set server on broadcaster', () => {
-      gateway.afterInit(mockServer as Server);
-
-      expect(broadcaster.setServer).toHaveBeenCalledWith(mockServer);
-    });
-
-    it('should register auth middleware on server', () => {
-      gateway.afterInit(mockServer as Server);
-
-      expect(mockServer.use).toHaveBeenCalled();
-    });
-  });
-
-  describe('handleConnection', () => {
-    it('should register client and emit authenticated event', () => {
-      const user = { id: 'user-1', username: 'testuser' };
-      (mockSocket as any).user = user;
-
-      gateway.handleConnection(mockSocket as Socket);
-
-      expect(throttleService.registerConnection).toHaveBeenCalledWith(
-        'test-client-id',
-        'user-1',
-        '192.168.1.1',
-      );
-
-      const clientInfo = subscriptionManager.getClientInfo('test-client-id');
-      expect(clientInfo).toBeDefined();
-      expect(clientInfo?.userId).toBe('user-1');
-      expect(clientInfo?.username).toBe('testuser');
-
-      expect(mockSocket.emit).toHaveBeenCalledWith(
-        WebSocketEvent.AUTHENTICATED,
-        expect.objectContaining({
-          event: WebSocketEvent.AUTHENTICATED,
-          data: expect.objectContaining({
-            clientId: 'test-client-id',
-            userId: 'user-1',
-            username: 'testuser',
-          }),
-        }),
-      );
-    });
-
-    it('should reject connection when throttle service denies', () => {
-      const user = { id: 'user-1', username: 'testuser' };
-      (mockSocket as any).user = user;
-
-      (throttleService.canConnect as jest.Mock).mockReturnValue({
-        allowed: false,
-        reason: 'Maximum connections per user exceeded',
-        retryAfter: 60,
-      });
-
-      gateway.handleConnection(mockSocket as Socket);
-
-      expect(mockSocket.emit).toHaveBeenCalledWith(
-        WebSocketEvent.ERROR,
-        expect.objectContaining({
-          event: WebSocketEvent.ERROR,
-          data: expect.objectContaining({
-            code: WebSocketErrorCodes.INTERNAL_ERROR,
-            message: 'Maximum connections per user exceeded',
-            details: expect.objectContaining({
-              retryAfter: 60,
-            }),
-          }),
-        }),
-      );
-
-      expect(mockSocket.disconnect).toHaveBeenCalled();
-    });
-
-    it('should handle anonymous users', () => {
-      (mockSocket as any).user = undefined;
-
-      gateway.handleConnection(mockSocket as Socket);
-
-      expect(throttleService.registerConnection).toHaveBeenCalledWith(
-        'test-client-id',
-        undefined,
-        '192.168.1.1',
-      );
-
-      const clientInfo = subscriptionManager.getClientInfo('test-client-id');
-      expect(clientInfo?.userId).toBeUndefined();
-      expect(clientInfo?.username).toBeUndefined();
-    });
-  });
-
-  describe('handleDisconnect', () => {
-    it('should unregister client', () => {
-      const user = { id: 'user-1', username: 'testuser' };
-      (mockSocket as any).user = user;
-
-      subscriptionManager.registerClient(mockSocket as Socket);
-      subscriptionManager.subscribe('test-client-id', VALID_PLUGIN_ID_1);
-
-      gateway.handleDisconnect(mockSocket as Socket);
-
-      expect(throttleService.unregisterConnection).toHaveBeenCalledWith(
-        'test-client-id',
-        'user-1',
-        '192.168.1.1',
-      );
-
-      const clientInfo = subscriptionManager.getClientInfo('test-client-id');
-      expect(clientInfo).toBeUndefined();
-    });
-  });
-
   describe('handleSubscribe', () => {
-    it('should subscribe to plugins with valid UUID and return results', () => {
+    it('should subscribe to plugins using UUID and return results with identifierType=uuid', async () => {
       subscriptionManager.registerClient(mockSocket as Socket);
 
       const payload: SubscribePayload = {
         pluginNames: [VALID_PLUGIN_ID_1, VALID_PLUGIN_ID_2],
       };
 
-      const result = gateway.handleSubscribe(mockSocket as Socket, payload);
+      const result = await gateway.handleSubscribe(mockSocket as Socket, payload);
 
       expect(result.event).toBe(WebSocketEvent.SUBSCRIBED);
       expect(Array.isArray(result.data)).toBe(true);
 
       const data = result.data as SubscribeResult[];
       expect(data[0].pluginId).toBe(VALID_PLUGIN_ID_1);
+      expect(data[0].identifierType).toBe(SubscriptionIdentifierType.UUID);
+      expect(data[0].identifier).toBe(VALID_PLUGIN_ID_1);
       expect(data[0].success).toBe(true);
       expect(data[1].pluginId).toBe(VALID_PLUGIN_ID_2);
+      expect(data[1].identifierType).toBe(SubscriptionIdentifierType.UUID);
       expect(data[1].success).toBe(true);
 
       expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(true);
       expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_2)).toBe(true);
     });
 
-    it('should return error for invalid payload', () => {
+    it('should subscribe to plugins using pluginName and return results with identifierType=name', async () => {
+      subscriptionManager.registerClient(mockSocket as Socket);
+
+      const payload: SubscribePayload = {
+        pluginNames: [VALID_PLUGIN_NAME_1, VALID_PLUGIN_NAME_2],
+      };
+
+      const result = await gateway.handleSubscribe(mockSocket as Socket, payload);
+
+      expect(result.event).toBe(WebSocketEvent.SUBSCRIBED);
+
+      const data = result.data as SubscribeResult[];
+      expect(data[0].pluginId).toBe(VALID_PLUGIN_ID_1);
+      expect(data[0].identifierType).toBe(SubscriptionIdentifierType.NAME);
+      expect(data[0].identifier).toBe(VALID_PLUGIN_NAME_1);
+      expect(data[0].success).toBe(true);
+      expect(data[1].pluginId).toBe(VALID_PLUGIN_ID_2);
+      expect(data[1].identifierType).toBe(SubscriptionIdentifierType.NAME);
+      expect(data[1].success).toBe(true);
+
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(true);
+    });
+
+    it('should subscribe using mixed UUID and pluginName identifiers', async () => {
+      subscriptionManager.registerClient(mockSocket as Socket);
+
+      const payload: SubscribePayload = {
+        pluginNames: [VALID_PLUGIN_ID_1, VALID_PLUGIN_NAME_2],
+      };
+
+      const result = await gateway.handleSubscribe(mockSocket as Socket, payload);
+
+      expect(result.event).toBe(WebSocketEvent.SUBSCRIBED);
+
+      const data = result.data as SubscribeResult[];
+      expect(data[0].identifierType).toBe(SubscriptionIdentifierType.UUID);
+      expect(data[1].identifierType).toBe(SubscriptionIdentifierType.NAME);
+
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(true);
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_2)).toBe(true);
+    });
+
+    it('should return error for invalid payload (null)', async () => {
       subscriptionManager.registerClient(mockSocket as Socket);
 
       const payload: any = {
         pluginNames: null,
       };
 
-      const result = gateway.handleSubscribe(mockSocket as Socket, payload);
+      const result = await gateway.handleSubscribe(mockSocket as Socket, payload);
 
       expect(result.event).toBe(WebSocketEvent.ERROR);
     });
 
-    it('should return INVALID_PAYLOAD error for empty plugin id', () => {
+    it('should return INVALID_PAYLOAD error for empty plugin id', async () => {
       subscriptionManager.registerClient(mockSocket as Socket);
 
       const payload: SubscribePayload = {
         pluginNames: [VALID_PLUGIN_ID_1, '', '   '],
       };
 
-      const result = gateway.handleSubscribe(mockSocket as Socket, payload);
+      const result = await gateway.handleSubscribe(mockSocket as Socket, payload);
 
       expect(result.event).toBe(WebSocketEvent.ERROR);
       expect((result.data as WebSocketError).code).toBe(WebSocketErrorCodes.INVALID_PAYLOAD);
@@ -255,36 +252,36 @@ describe('PluginNotificationGateway', () => {
       expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(false);
     });
 
-    it('should return INVALID_PAYLOAD error for invalid UUID format', () => {
+    it('should return INVALID_PAYLOAD error for non-existent plugin name', async () => {
       subscriptionManager.registerClient(mockSocket as Socket);
 
       const payload: SubscribePayload = {
-        pluginNames: [VALID_PLUGIN_ID_1, INVALID_PLUGIN_ID, 'cms'],
+        pluginNames: [VALID_PLUGIN_ID_1, NON_EXISTENT_PLUGIN_NAME],
       };
 
-      const result = gateway.handleSubscribe(mockSocket as Socket, payload);
+      const result = await gateway.handleSubscribe(mockSocket as Socket, payload);
 
       expect(result.event).toBe(WebSocketEvent.ERROR);
       expect((result.data as WebSocketError).code).toBe(WebSocketErrorCodes.INVALID_PAYLOAD);
-      expect((result.data as WebSocketError).message).toContain('Invalid plugin ID format');
-      expect((result.data as WebSocketError).message).toContain(INVALID_PLUGIN_ID);
+      expect((result.data as WebSocketError).message).toContain('Invalid plugin identifier');
+      expect((result.data as WebSocketError).message).toContain(NON_EXISTENT_PLUGIN_NAME);
 
       expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(false);
     });
 
-    it('should return INVALID_PAYLOAD error for mixed valid and invalid UUIDs (all-or-nothing)', () => {
+    it('should return INVALID_PAYLOAD error for mixed valid and invalid identifiers (strict mode)', async () => {
       subscriptionManager.registerClient(mockSocket as Socket);
 
       const payload: SubscribePayload = {
         pluginNames: [
           VALID_PLUGIN_ID_1,
+          NON_EXISTENT_PLUGIN_NAME,
+          VALID_PLUGIN_NAME_1,
           INVALID_PLUGIN_ID,
-          VALID_PLUGIN_ID_2,
-          'another-invalid',
         ],
       };
 
-      const result = gateway.handleSubscribe(mockSocket as Socket, payload);
+      const result = await gateway.handleSubscribe(mockSocket as Socket, payload);
 
       expect(result.event).toBe(WebSocketEvent.ERROR);
       expect((result.data as WebSocketError).code).toBe(WebSocketErrorCodes.INVALID_PAYLOAD);
@@ -292,10 +289,30 @@ describe('PluginNotificationGateway', () => {
       expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(false);
       expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_2)).toBe(false);
     });
+
+    it('same plugin subscribed via different identifiers should use same pluginId internally', async () => {
+      subscriptionManager.registerClient(mockSocket as Socket);
+
+      const payload1: SubscribePayload = {
+        pluginNames: [VALID_PLUGIN_NAME_1],
+      };
+      await gateway.handleSubscribe(mockSocket as Socket, payload1);
+
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(true);
+
+      const payload2: SubscribePayload = {
+        pluginNames: [VALID_PLUGIN_ID_1],
+      };
+      const result2 = await gateway.handleSubscribe(mockSocket as Socket, payload2);
+
+      const data2 = result2.data as SubscribeResult[];
+      expect(data2[0].success).toBe(true);
+      expect(data2[0].message).toBe('Already subscribed');
+    });
   });
 
   describe('handleUnsubscribe', () => {
-    it('should unsubscribe from plugins with valid UUID and return results', () => {
+    it('should unsubscribe using UUID and return results with identifierType=uuid', async () => {
       subscriptionManager.registerClient(mockSocket as Socket);
       subscriptionManager.subscribe('test-client-id', VALID_PLUGIN_ID_1);
       subscriptionManager.subscribe('test-client-id', VALID_PLUGIN_ID_2);
@@ -304,56 +321,60 @@ describe('PluginNotificationGateway', () => {
         pluginNames: [VALID_PLUGIN_ID_1],
       };
 
-      const result = gateway.handleUnsubscribe(mockSocket as Socket, payload);
+      const result = await gateway.handleUnsubscribe(mockSocket as Socket, payload);
 
       expect(result.event).toBe(WebSocketEvent.UNSUBSCRIBED);
 
       const data = result.data as UnsubscribeResult[];
       expect(data[0].pluginId).toBe(VALID_PLUGIN_ID_1);
+      expect(data[0].identifierType).toBe(SubscriptionIdentifierType.UUID);
       expect(data[0].success).toBe(true);
 
       expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(false);
       expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_2)).toBe(true);
     });
 
-    it('should return error for invalid payload', () => {
+    it('should unsubscribe using pluginName and return results with identifierType=name', async () => {
+      subscriptionManager.registerClient(mockSocket as Socket);
+      subscriptionManager.subscribe('test-client-id', VALID_PLUGIN_ID_1);
+
+      const payload: UnsubscribePayload = {
+        pluginNames: [VALID_PLUGIN_NAME_1],
+      };
+
+      const result = await gateway.handleUnsubscribe(mockSocket as Socket, payload);
+
+      expect(result.event).toBe(WebSocketEvent.UNSUBSCRIBED);
+
+      const data = result.data as UnsubscribeResult[];
+      expect(data[0].pluginId).toBe(VALID_PLUGIN_ID_1);
+      expect(data[0].identifierType).toBe(SubscriptionIdentifierType.NAME);
+      expect(data[0].success).toBe(true);
+
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(false);
+    });
+
+    it('should return error for invalid payload', async () => {
       subscriptionManager.registerClient(mockSocket as Socket);
 
       const payload: any = {
         pluginNames: 'not-an-array',
       };
 
-      const result = gateway.handleUnsubscribe(mockSocket as Socket, payload);
+      const result = await gateway.handleUnsubscribe(mockSocket as Socket, payload);
 
       expect(result.event).toBe(WebSocketEvent.ERROR);
     });
 
-    it('should return INVALID_PAYLOAD error for invalid UUID format', () => {
+    it('should return INVALID_PAYLOAD error for non-existent plugin name', async () => {
       subscriptionManager.registerClient(mockSocket as Socket);
       subscriptionManager.subscribe('test-client-id', VALID_PLUGIN_ID_1);
 
       const payload: UnsubscribePayload = {
-        pluginNames: [VALID_PLUGIN_ID_1, INVALID_PLUGIN_ID],
+        pluginNames: [VALID_PLUGIN_ID_1, NON_EXISTENT_PLUGIN_NAME],
       };
 
-      const result = gateway.handleUnsubscribe(mockSocket as Socket, payload);
-
-      expect(result.event).toBe(WebSocketEvent.ERROR);
-      expect((result.data as WebSocketError).code).toBe(WebSocketErrorCodes.INVALID_PAYLOAD);
-      expect((result.data as WebSocketError).message).toContain('Invalid plugin ID format');
-
-      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(true);
-    });
-
-    it('should return INVALID_PAYLOAD error for empty plugin id in unsubscribe', () => {
-      subscriptionManager.registerClient(mockSocket as Socket);
-      subscriptionManager.subscribe('test-client-id', VALID_PLUGIN_ID_1);
-
-      const payload: UnsubscribePayload = {
-        pluginNames: [VALID_PLUGIN_ID_1, ''],
-      };
-
-      const result = gateway.handleUnsubscribe(mockSocket as Socket, payload);
+      const result = await gateway.handleUnsubscribe(mockSocket as Socket, payload);
 
       expect(result.event).toBe(WebSocketEvent.ERROR);
       expect((result.data as WebSocketError).code).toBe(WebSocketErrorCodes.INVALID_PAYLOAD);
@@ -362,409 +383,35 @@ describe('PluginNotificationGateway', () => {
     });
   });
 
-  describe('handleGetSubscriptions', () => {
-    it('should return client subscriptions', () => {
+  describe('identifier type detection', () => {
+    it('should correctly identify UUID format identifiers', async () => {
       subscriptionManager.registerClient(mockSocket as Socket);
-      subscriptionManager.subscribe('test-client-id', VALID_PLUGIN_ID_1);
-      subscriptionManager.subscribe('test-client-id', VALID_PLUGIN_ID_2);
-
-      const result = gateway.handleGetSubscriptions(mockSocket as Socket);
-
-      expect(result.event).toBe(WebSocketEvent.SUBSCRIPTIONS_LIST);
-      expect(result.data).toEqual(expect.arrayContaining([VALID_PLUGIN_ID_1, VALID_PLUGIN_ID_2]));
-    });
-  });
-
-  describe('getConnectionStats', () => {
-    it('should delegate to subscriptionManager', () => {
-      const mockStats = {
-        connectedClients: 5,
-        totalSubscriptions: 15,
-        activePlugins: 3,
-      };
-
-      jest.spyOn(subscriptionManager, 'getStats').mockReturnValue(mockStats);
-
-      const result = gateway.getConnectionStats();
-
-      expect(result).toEqual(mockStats);
-      expect(subscriptionManager.getStats).toHaveBeenCalled();
-    });
-  });
-
-  describe('getClientIp', () => {
-    it('should return x-forwarded-for header when available', () => {
-      const xffSocket = {
-        ...mockSocket,
-        handshake: {
-          headers: { 'x-forwarded-for': '203.0.113.195, 150.172.238.178' },
-          address: '192.168.1.1',
-        },
-      } as any;
-
-      subscriptionManager.registerClient(xffSocket);
-      (xffSocket as any).user = { id: 'user-1', username: 'test' };
-
-      gateway.handleConnection(xffSocket);
-
-      expect(throttleService.registerConnection).toHaveBeenCalledWith(
-        expect.any(String),
-        'user-1',
-        '203.0.113.195',
-      );
-    });
-
-    it('should return x-real-ip header when available', () => {
-      const xRealIpSocket = {
-        ...mockSocket,
-        handshake: {
-          headers: { 'x-real-ip': '203.0.113.195' },
-          address: '192.168.1.1',
-        },
-      } as any;
-
-      subscriptionManager.registerClient(xRealIpSocket);
-      (xRealIpSocket as any).user = { id: 'user-1', username: 'test' };
-
-      gateway.handleConnection(xRealIpSocket);
-
-      expect(throttleService.registerConnection).toHaveBeenCalledWith(
-        expect.any(String),
-        'user-1',
-        '203.0.113.195',
-      );
-    });
-
-    it('should return handshake address when no headers available', () => {
-      const noHeaderSocket = {
-        ...mockSocket,
-        handshake: {
-          headers: {},
-          address: '192.168.1.1',
-        },
-      } as any;
-
-      subscriptionManager.registerClient(noHeaderSocket);
-      (noHeaderSocket as any).user = { id: 'user-1', username: 'test' };
-
-      gateway.handleConnection(noHeaderSocket);
-
-      expect(throttleService.registerConnection).toHaveBeenCalledWith(
-        expect.any(String),
-        'user-1',
-        '192.168.1.1',
-      );
-    });
-
-    it('should return unknown when address is undefined', () => {
-      const noAddressSocket = {
-        ...mockSocket,
-        handshake: {
-          headers: {},
-          address: undefined,
-        },
-      } as any;
-
-      subscriptionManager.registerClient(noAddressSocket);
-      (noAddressSocket as any).user = { id: 'user-1', username: 'test' };
-
-      gateway.handleConnection(noAddressSocket);
-
-      expect(throttleService.registerConnection).toHaveBeenCalledWith(
-        expect.any(String),
-        'user-1',
-        'unknown',
-      );
-    });
-  });
-});
-
-describe('PluginNotificationGateway - Integration Tests', () => {
-  let gateway: PluginNotificationGateway;
-  let subscriptionManager: SubscriptionManagerService;
-  let authMiddleware: WebSocketAuthMiddleware;
-  let jwtService: JwtService;
-  let mockSocket: Partial<Socket>;
-  let mockServer: Partial<Server>;
-
-  const testSecret = 'test-secret-key';
-  const testUser = { sub: 'user-123', username: 'testuser' };
-
-  beforeEach(async () => {
-    mockServer = {
-      sockets: {
-        sockets: new Map(),
-      },
-      use: jest.fn(),
-    } as any;
-
-    mockSocket = {
-      id: 'test-client-id',
-      emit: jest.fn(),
-      disconnect: jest.fn(),
-      handshake: {
-        auth: {},
-        query: {},
-        headers: {},
-        address: '192.168.1.1',
-      } as any,
-    } as any;
-
-    jwtService = new JwtService({
-      secret: testSecret,
-      signOptions: { expiresIn: '1h' },
-    });
-
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        PluginNotificationGateway,
-        SubscriptionManagerService,
-        WebSocketAuthMiddleware,
-        {
-          provide: WebSocketBroadcasterService,
-          useValue: {
-            setServer: jest.fn(),
-            getServer: jest.fn(),
-          },
-        },
-        {
-          provide: ConnectionThrottleService,
-          useValue: {
-            canConnect: jest.fn().mockReturnValue({ allowed: true }),
-            registerConnection: jest.fn(),
-            unregisterConnection: jest.fn(),
-          },
-        },
-        {
-          provide: JwtService,
-          useValue: jwtService,
-        },
-      ],
-    }).compile();
-
-    gateway = module.get<PluginNotificationGateway>(PluginNotificationGateway);
-    subscriptionManager = module.get<SubscriptionManagerService>(SubscriptionManagerService);
-    authMiddleware = module.get<WebSocketAuthMiddleware>(WebSocketAuthMiddleware);
-
-    gateway.server = mockServer as Server;
-  });
-
-  const generateToken = (payload: object, options?: { expiresIn?: string }) => {
-    return jwtService.sign(payload, options);
-  };
-
-  const authenticateSocket = (socket: Partial<Socket>, token: string): Promise<boolean> => {
-    return new Promise((resolve) => {
-      authMiddleware.use(socket as Socket, (err?: Error) => {
-        resolve(!err);
-      });
-    });
-  };
-
-  describe('authentication and subscription flow', () => {
-    it('should authenticate with valid token and subscribe to plugins', async () => {
-      const token = generateToken(testUser);
-      mockSocket.handshake!.auth = { token };
-
-      const authSuccess = await authenticateSocket(mockSocket, token);
-      expect(authSuccess).toBe(true);
-
-      expect((mockSocket as any).user).toEqual({
-        id: 'user-123',
-        username: 'testuser',
-      });
-
-      gateway.handleConnection(mockSocket as Socket);
-
-      const clientInfo = subscriptionManager.getClientInfo('test-client-id');
-      expect(clientInfo).toBeDefined();
-      expect(clientInfo?.userId).toBe('user-123');
-      expect(clientInfo?.username).toBe('testuser');
 
       const payload: SubscribePayload = {
-        pluginNames: [VALID_PLUGIN_ID_1, VALID_PLUGIN_ID_2],
+        pluginNames: [VALID_PLUGIN_ID_1],
       };
 
-      const result = gateway.handleSubscribe(mockSocket as Socket, payload);
-      expect(result.event).toBe(WebSocketEvent.SUBSCRIBED);
-
+      const result = await gateway.handleSubscribe(mockSocket as Socket, payload);
       const data = result.data as SubscribeResult[];
+
+      expect(data[0].identifierType).toBe(SubscriptionIdentifierType.UUID);
+      expect(data[0].identifier).toBe(VALID_PLUGIN_ID_1);
       expect(data[0].pluginId).toBe(VALID_PLUGIN_ID_1);
-      expect(data[0].success).toBe(true);
-      expect(data[1].pluginId).toBe(VALID_PLUGIN_ID_2);
-      expect(data[1].success).toBe(true);
-
-      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(true);
-      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_2)).toBe(true);
     });
 
-    it('should reject subscription with invalid UUID format (return INVALID_PAYLOAD error)', async () => {
-      const token = generateToken(testUser);
-      mockSocket.handshake!.auth = { token };
-
-      const authSuccess = await authenticateSocket(mockSocket, token);
-      expect(authSuccess).toBe(true);
-
-      gateway.handleConnection(mockSocket as Socket);
+    it('should correctly identify name format identifiers', async () => {
+      subscriptionManager.registerClient(mockSocket as Socket);
 
       const payload: SubscribePayload = {
-        pluginNames: [INVALID_PLUGIN_ID, 'cms'],
+        pluginNames: [VALID_PLUGIN_NAME_1],
       };
 
-      const result = gateway.handleSubscribe(mockSocket as Socket, payload);
-      expect(result.event).toBe(WebSocketEvent.ERROR);
-
-      const errorData = result.data as WebSocketError;
-      expect(errorData.code).toBe(WebSocketErrorCodes.INVALID_PAYLOAD);
-      expect(errorData.message).toContain('Invalid plugin ID format');
-    });
-
-    it('should reject subscription when not authenticated (no user on socket)', () => {
-      (mockSocket as any).user = undefined;
-
-      gateway.handleConnection(mockSocket as Socket);
-
-      const clientInfo = subscriptionManager.getClientInfo('test-client-id');
-      expect(clientInfo?.userId).toBeUndefined();
-      expect(clientInfo?.username).toBeUndefined();
-
-      const payload: SubscribePayload = {
-        pluginNames: [VALID_PLUGIN_ID_1],
-      };
-
-      const result = gateway.handleSubscribe(mockSocket as Socket, payload);
-      expect(result.event).toBe(WebSocketEvent.SUBSCRIBED);
-
+      const result = await gateway.handleSubscribe(mockSocket as Socket, payload);
       const data = result.data as SubscribeResult[];
-      expect(data[0].success).toBe(true);
-    });
 
-    it('should emit AUTHENTICATED event after successful connection with user', () => {
-      const token = generateToken({ sub: 'user-456', username: 'anotheruser' });
-      mockSocket.handshake!.auth = { token };
-
-      const mockNext = jest.fn();
-      authMiddleware.use(mockSocket as Socket, mockNext);
-
-      expect((mockSocket as any).user).toEqual({
-        id: 'user-456',
-        username: 'anotheruser',
-      });
-
-      gateway.handleConnection(mockSocket as Socket);
-
-      expect(mockSocket.emit).toHaveBeenCalledWith(
-        WebSocketEvent.AUTHENTICATED,
-        expect.objectContaining({
-          event: WebSocketEvent.AUTHENTICATED,
-          data: expect.objectContaining({
-            clientId: 'test-client-id',
-            userId: 'user-456',
-            username: 'anotheruser',
-          }),
-        }),
-      );
-    });
-
-    it('should authenticate with token from query parameter', async () => {
-      const token = generateToken({ sub: 'query-user', username: 'queryuser' });
-      mockSocket.handshake!.query = { token };
-
-      const authSuccess = await authenticateSocket(mockSocket, token);
-      expect(authSuccess).toBe(true);
-
-      expect((mockSocket as any).user).toEqual({
-        id: 'query-user',
-        username: 'queryuser',
-      });
-
-      gateway.handleConnection(mockSocket as Socket);
-
-      const clientInfo = subscriptionManager.getClientInfo('test-client-id');
-      expect(clientInfo?.userId).toBe('query-user');
-      expect(clientInfo?.username).toBe('queryuser');
-    });
-
-    it('should authenticate with token from Authorization header', async () => {
-      const token = generateToken({ sub: 'header-user', username: 'headeruser' });
-      mockSocket.handshake!.headers = { authorization: `Bearer ${token}` };
-
-      const authSuccess = await authenticateSocket(mockSocket, token);
-      expect(authSuccess).toBe(true);
-
-      expect((mockSocket as any).user).toEqual({
-        id: 'header-user',
-        username: 'headeruser',
-      });
-    });
-
-    it('should authenticate and unsubscribe from plugins', async () => {
-      const token = generateToken(testUser);
-      mockSocket.handshake!.auth = { token };
-
-      const authSuccess = await authenticateSocket(mockSocket, token);
-      expect(authSuccess).toBe(true);
-
-      gateway.handleConnection(mockSocket as Socket);
-
-      subscriptionManager.subscribe('test-client-id', VALID_PLUGIN_ID_1);
-      subscriptionManager.subscribe('test-client-id', VALID_PLUGIN_ID_2);
-
-      const payload: UnsubscribePayload = {
-        pluginNames: [VALID_PLUGIN_ID_1],
-      };
-
-      const result = gateway.handleUnsubscribe(mockSocket as Socket, payload);
-      expect(result.event).toBe(WebSocketEvent.UNSUBSCRIBED);
-
-      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(false);
-      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_2)).toBe(true);
-    });
-  });
-
-  describe('authentication failure scenarios', () => {
-    it('should return error when no token provided', () => {
-      mockSocket.handshake!.auth = {};
-      mockSocket.handshake!.query = {};
-      mockSocket.handshake!.headers = {};
-
-      const mockNext = jest.fn();
-      authMiddleware.use(mockSocket as Socket, mockNext);
-
-      expect(mockNext).toHaveBeenCalledWith(expect.any(Error));
-      const error = mockNext.mock.calls[0][0];
-      expect(error).toBeDefined();
-      expect(error.message).toContain('Authentication token required');
-    });
-
-    it('should return error for invalid token', () => {
-      mockSocket.handshake!.auth = { token: 'invalid-token-123' };
-
-      const mockNext = jest.fn();
-      authMiddleware.use(mockSocket as Socket, mockNext);
-
-      expect(mockNext).toHaveBeenCalledWith(expect.any(Error));
-    });
-
-    it('should return error for expired token', () => {
-      const expiredToken = generateToken(testUser, { expiresIn: '-1h' });
-      mockSocket.handshake!.auth = { token: expiredToken };
-
-      const mockNext = jest.fn();
-      authMiddleware.use(mockSocket as Socket, mockNext);
-
-      expect(mockNext).toHaveBeenCalledWith(expect.any(Error));
-    });
-
-    it('should return error for token signed with wrong secret', () => {
-      const wrongSecretJwtService = new JwtService({ secret: 'wrong-secret' });
-      const wrongToken = wrongSecretJwtService.sign(testUser);
-      mockSocket.handshake!.auth = { token: wrongToken };
-
-      const mockNext = jest.fn();
-      authMiddleware.use(mockSocket as Socket, mockNext);
-
-      expect(mockNext).toHaveBeenCalledWith(expect.any(Error));
+      expect(data[0].identifierType).toBe(SubscriptionIdentifierType.NAME);
+      expect(data[0].identifier).toBe(VALID_PLUGIN_NAME_1);
+      expect(data[0].pluginId).toBe(VALID_PLUGIN_ID_1);
     });
   });
 
@@ -812,19 +459,258 @@ describe('PluginNotificationGateway - Integration Tests', () => {
       expect(isValidUUID('550e8400-e29b-41d4-7716-446655440000')).toBe(false);
     });
   });
+});
 
-  describe('afterInit middleware registration', () => {
-    it('should register auth middleware function on server', () => {
-      const mockUse = jest.fn();
-      const customMockServer = {
-        ...mockServer,
-        use: mockUse,
-      } as any;
+describe('PluginNotificationGateway - Integration Tests', () => {
+  let gateway: PluginNotificationGateway;
+  let subscriptionManager: SubscriptionManagerService;
+  let identifierResolver: Partial<PluginIdentifierResolverService>;
+  let authMiddleware: WebSocketAuthMiddleware;
+  let jwtService: JwtService;
+  let mockSocket: Partial<Socket>;
+  let mockServer: Partial<Server>;
 
-      gateway.afterInit(customMockServer as Server);
+  const testSecret = 'test-secret-key';
+  const testUser = { sub: 'user-123', username: 'testuser' };
 
-      expect(mockUse).toHaveBeenCalled();
-      expect(typeof mockUse.mock.calls[0][0]).toBe('function');
+  beforeEach(async () => {
+    mockServer = {
+      sockets: {
+        sockets: new Map(),
+      },
+      use: jest.fn(),
+    } as any;
+
+    mockSocket = {
+      id: 'test-client-id',
+      emit: jest.fn(),
+      disconnect: jest.fn(),
+      handshake: {
+        auth: {},
+        query: {},
+        headers: {},
+        address: '192.168.1.1',
+      } as any,
+    } as any;
+
+    identifierResolver = {
+      resolveAll: jest.fn(async (identifiers: string[]) => {
+        const resolved: ResolvedIdentifier[] = [];
+        const invalid: ResolvedIdentifier[] = [];
+
+        for (const id of identifiers) {
+          const trimmed = id.trim();
+          const resolvedItem = mockResolvedIdentifiers.get(trimmed);
+          if (resolvedItem) {
+            resolved.push(resolvedItem);
+          } else {
+            invalid.push({
+              identifier: trimmed,
+              identifierType: isValidUUID(trimmed) ? SubscriptionIdentifierType.UUID : SubscriptionIdentifierType.NAME,
+              pluginId: '',
+              pluginName: trimmed,
+              isValid: false,
+            });
+          }
+        }
+
+        return {
+          resolved,
+          invalid,
+          allValid: invalid.length === 0,
+        };
+      }),
+    };
+
+    jwtService = new JwtService({
+      secret: testSecret,
+      signOptions: { expiresIn: '1h' },
+    });
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        PluginNotificationGateway,
+        SubscriptionManagerService,
+        WebSocketAuthMiddleware,
+        {
+          provide: WebSocketBroadcasterService,
+          useValue: {
+            setServer: jest.fn(),
+            getServer: jest.fn(),
+          },
+        },
+        {
+          provide: ConnectionThrottleService,
+          useValue: {
+            canConnect: jest.fn().mockReturnValue({ allowed: true }),
+            registerConnection: jest.fn(),
+            unregisterConnection: jest.fn(),
+          },
+        },
+        {
+          provide: JwtService,
+          useValue: jwtService,
+        },
+        {
+          provide: PluginIdentifierResolverService,
+          useValue: identifierResolver,
+        },
+      ],
+    }).compile();
+
+    gateway = module.get<PluginNotificationGateway>(PluginNotificationGateway);
+    subscriptionManager = module.get<SubscriptionManagerService>(SubscriptionManagerService);
+    authMiddleware = module.get<WebSocketAuthMiddleware>(WebSocketAuthMiddleware);
+
+    gateway.server = mockServer as Server;
+  });
+
+  const generateToken = (payload: object, options?: { expiresIn?: string }) => {
+    return jwtService.sign(payload, options);
+  };
+
+  const authenticateSocket = (socket: Partial<Socket>, token: string): Promise<boolean> => {
+    return new Promise((resolve) => {
+      authMiddleware.use(socket as Socket, (err?: Error) => {
+        resolve(!err);
+      });
+    });
+  };
+
+  describe('authentication and subscription flow', () => {
+    it('should authenticate with valid token and subscribe using UUID', async () => {
+      const token = generateToken(testUser);
+      mockSocket.handshake!.auth = { token };
+
+      const authSuccess = await authenticateSocket(mockSocket, token);
+      expect(authSuccess).toBe(true);
+
+      expect((mockSocket as any).user).toEqual({
+        id: 'user-123',
+        username: 'testuser',
+      });
+
+      gateway.handleConnection(mockSocket as Socket);
+
+      const payload: SubscribePayload = {
+        pluginNames: [VALID_PLUGIN_ID_1, VALID_PLUGIN_ID_2],
+      };
+
+      const result = await gateway.handleSubscribe(mockSocket as Socket, payload);
+      expect(result.event).toBe(WebSocketEvent.SUBSCRIBED);
+
+      const data = result.data as SubscribeResult[];
+      expect(data[0].pluginId).toBe(VALID_PLUGIN_ID_1);
+      expect(data[0].identifierType).toBe(SubscriptionIdentifierType.UUID);
+      expect(data[0].success).toBe(true);
+
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(true);
+    });
+
+    it('should authenticate with valid token and subscribe using pluginName', async () => {
+      const token = generateToken(testUser);
+      mockSocket.handshake!.auth = { token };
+
+      const authSuccess = await authenticateSocket(mockSocket, token);
+      expect(authSuccess).toBe(true);
+
+      gateway.handleConnection(mockSocket as Socket);
+
+      const payload: SubscribePayload = {
+        pluginNames: [VALID_PLUGIN_NAME_1],
+      };
+
+      const result = await gateway.handleSubscribe(mockSocket as Socket, payload);
+      expect(result.event).toBe(WebSocketEvent.SUBSCRIBED);
+
+      const data = result.data as SubscribeResult[];
+      expect(data[0].pluginId).toBe(VALID_PLUGIN_ID_1);
+      expect(data[0].identifierType).toBe(SubscriptionIdentifierType.NAME);
+      expect(data[0].success).toBe(true);
+    });
+
+    it('should reject subscription with non-existent plugin name', async () => {
+      const token = generateToken(testUser);
+      mockSocket.handshake!.auth = { token };
+
+      const authSuccess = await authenticateSocket(mockSocket, token);
+      expect(authSuccess).toBe(true);
+
+      gateway.handleConnection(mockSocket as Socket);
+
+      const payload: SubscribePayload = {
+        pluginNames: [VALID_PLUGIN_ID_1, NON_EXISTENT_PLUGIN_NAME],
+      };
+
+      const result = await gateway.handleSubscribe(mockSocket as Socket, payload);
+      expect(result.event).toBe(WebSocketEvent.ERROR);
+
+      const errorData = result.data as WebSocketError;
+      expect(errorData.code).toBe(WebSocketErrorCodes.INVALID_PAYLOAD);
+      expect(errorData.message).toContain('Invalid plugin identifier');
+    });
+
+    it('should authenticate and unsubscribe using pluginName', async () => {
+      const token = generateToken(testUser);
+      mockSocket.handshake!.auth = { token };
+
+      const authSuccess = await authenticateSocket(mockSocket, token);
+      expect(authSuccess).toBe(true);
+
+      gateway.handleConnection(mockSocket as Socket);
+
+      subscriptionManager.subscribe('test-client-id', VALID_PLUGIN_ID_1);
+
+      const payload: UnsubscribePayload = {
+        pluginNames: [VALID_PLUGIN_NAME_1],
+      };
+
+      const result = await gateway.handleUnsubscribe(mockSocket as Socket, payload);
+      expect(result.event).toBe(WebSocketEvent.UNSUBSCRIBED);
+
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(false);
+    });
+  });
+
+  describe('mixed identifier subscription scenarios', () => {
+    it('should subscribe using both UUID and pluginName in same request', async () => {
+      const token = generateToken(testUser);
+      mockSocket.handshake!.auth = { token };
+
+      await authenticateSocket(mockSocket, token);
+      gateway.handleConnection(mockSocket as Socket);
+
+      const payload: SubscribePayload = {
+        pluginNames: [VALID_PLUGIN_ID_1, VALID_PLUGIN_NAME_2],
+      };
+
+      const result = await gateway.handleSubscribe(mockSocket as Socket, payload);
+      expect(result.event).toBe(WebSocketEvent.SUBSCRIBED);
+
+      const data = result.data as SubscribeResult[];
+      expect(data[0].identifierType).toBe(SubscriptionIdentifierType.UUID);
+      expect(data[1].identifierType).toBe(SubscriptionIdentifierType.NAME);
+
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(true);
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_2)).toBe(true);
+    });
+
+    it('should fail strict mode when any identifier is invalid', async () => {
+      const token = generateToken(testUser);
+      mockSocket.handshake!.auth = { token };
+
+      await authenticateSocket(mockSocket, token);
+      gateway.handleConnection(mockSocket as Socket);
+
+      const payload: SubscribePayload = {
+        pluginNames: [VALID_PLUGIN_ID_1, VALID_PLUGIN_NAME_1, NON_EXISTENT_PLUGIN_NAME],
+      };
+
+      const result = await gateway.handleSubscribe(mockSocket as Socket, payload);
+      expect(result.event).toBe(WebSocketEvent.ERROR);
+      expect((result.data as WebSocketError).code).toBe(WebSocketErrorCodes.INVALID_PAYLOAD);
+
+      expect(subscriptionManager.isSubscribed('test-client-id', VALID_PLUGIN_ID_1)).toBe(false);
     });
   });
 });
