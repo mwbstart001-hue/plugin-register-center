@@ -1,10 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { PluginBatchService, MAX_BATCH_SIZE, BatchValidationError } from './plugin-batch.service';
-import { PluginService } from '../plugin.service';
-import { PluginSyncService } from './plugin-sync.service';
 import { PluginCrudService } from './plugin-crud.service';
 import { PluginHotReloadService } from './plugin-hot-reload.service';
-import { PluginFileWatcher } from './plugin-file-watcher.service';
 import {
   PluginConfig,
   PluginReloadResult,
@@ -13,17 +10,15 @@ import {
   SingleOperationResult,
 } from '../plugin.types';
 
-const mockPluginService = {
+const mockCrudService = {
   enablePlugin: jest.fn(),
   disablePlugin: jest.fn(),
   unpublishPlugin: jest.fn(),
-  reloadPlugin: jest.fn(),
 };
 
-const mockSyncService = {};
-const mockCrudService = {};
-const mockHotReloadService = {};
-const mockFileWatcher = {};
+const mockHotReloadService = {
+  reloadPlugin: jest.fn(),
+};
 
 describe('PluginBatchService', () => {
   let service: PluginBatchService;
@@ -33,8 +28,12 @@ describe('PluginBatchService', () => {
       providers: [
         PluginBatchService,
         {
-          provide: PluginService,
-          useValue: mockPluginService,
+          provide: PluginCrudService,
+          useValue: mockCrudService,
+        },
+        {
+          provide: PluginHotReloadService,
+          useValue: mockHotReloadService,
         },
       ],
     }).compile();
@@ -109,7 +108,7 @@ describe('PluginBatchService', () => {
         dependencies: [],
       }));
 
-      mockPluginService.enablePlugin
+      mockCrudService.enablePlugin
         .mockResolvedValueOnce(mockConfigs[0])
         .mockResolvedValueOnce(mockConfigs[1]);
 
@@ -122,13 +121,13 @@ describe('PluginBatchService', () => {
       expect(result.success).toBe(true);
       expect(result.successfulPlugins).toEqual(pluginNames);
       expect(result.failedPlugins).toEqual([]);
-      expect(mockPluginService.enablePlugin).toHaveBeenCalledTimes(2);
+      expect(mockCrudService.enablePlugin).toHaveBeenCalledTimes(2);
     });
 
     it('should handle partial success', async () => {
       const pluginNames = ['cms', 'non-existent', 'analytics'];
 
-      mockPluginService.enablePlugin
+      mockCrudService.enablePlugin
         .mockResolvedValueOnce({ name: 'cms', enabled: true, priority: 1, dependencies: [] } as PluginConfig)
         .mockRejectedValueOnce(new Error('Plugin not found'))
         .mockResolvedValueOnce({ name: 'analytics', enabled: true, priority: 1, dependencies: [] } as PluginConfig);
@@ -146,7 +145,7 @@ describe('PluginBatchService', () => {
     it('should handle all failures', async () => {
       const pluginNames = ['plugin1', 'plugin2'];
 
-      mockPluginService.enablePlugin
+      mockCrudService.enablePlugin
         .mockRejectedValueOnce(new Error('Error 1'))
         .mockRejectedValueOnce(new Error('Error 2'));
 
@@ -175,7 +174,7 @@ describe('PluginBatchService', () => {
         dependencies: [],
       }));
 
-      mockPluginService.disablePlugin
+      mockCrudService.disablePlugin
         .mockResolvedValueOnce(mockConfigs[0])
         .mockResolvedValueOnce(mockConfigs[1]);
 
@@ -191,7 +190,7 @@ describe('PluginBatchService', () => {
     it('should handle partial success', async () => {
       const pluginNames = ['cms', 'non-existent', 'analytics'];
 
-      mockPluginService.disablePlugin
+      mockCrudService.disablePlugin
         .mockResolvedValueOnce({ name: 'cms', enabled: false, priority: 1, dependencies: [] } as PluginConfig)
         .mockRejectedValueOnce(new Error('Plugin not found'))
         .mockResolvedValueOnce({ name: 'analytics', enabled: false, priority: 1, dependencies: [] } as PluginConfig);
@@ -216,7 +215,7 @@ describe('PluginBatchService', () => {
         metadata: { version: '1.0.0' },
       }));
 
-      mockPluginService.unpublishPlugin
+      mockCrudService.unpublishPlugin
         .mockResolvedValueOnce(mockConfigs[0])
         .mockResolvedValueOnce(mockConfigs[1]);
 
@@ -240,7 +239,7 @@ describe('PluginBatchService', () => {
         status: 'loaded' as any,
       }));
 
-      mockPluginService.reloadPlugin
+      mockHotReloadService.reloadPlugin
         .mockResolvedValueOnce(mockResults[0])
         .mockResolvedValueOnce(mockResults[1]);
 
@@ -256,7 +255,7 @@ describe('PluginBatchService', () => {
     it('should handle partial success', async () => {
       const pluginNames = ['cms', 'failing-plugin', 'analytics'];
 
-      mockPluginService.reloadPlugin
+      mockHotReloadService.reloadPlugin
         .mockResolvedValueOnce({
           success: true,
           pluginName: 'cms',
@@ -290,7 +289,7 @@ describe('PluginBatchService', () => {
     it('should include detailed results for each plugin', async () => {
       const pluginNames = ['success-1', 'fail-1', 'success-2'];
 
-      mockPluginService.enablePlugin
+      mockCrudService.enablePlugin
         .mockResolvedValueOnce({ name: 'success-1', enabled: true, priority: 1, dependencies: [] } as PluginConfig)
         .mockRejectedValueOnce(new Error('Failed to enable'))
         .mockResolvedValueOnce({ name: 'success-2', enabled: true, priority: 1, dependencies: [] } as PluginConfig);

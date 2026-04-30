@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { PluginService } from '../plugin.service';
+import { PluginCrudService } from './plugin-crud.service';
+import { PluginHotReloadService } from './plugin-hot-reload.service';
 import {
   PluginConfig,
   PluginReloadResult,
@@ -20,7 +21,10 @@ export class PluginBatchService {
   private readonly logger = new Logger(PluginBatchService.name);
   private readonly maxBatchSize: number = MAX_BATCH_SIZE;
 
-  constructor(private readonly pluginService: PluginService) {}
+  constructor(
+    private readonly crudService: PluginCrudService,
+    private readonly hotReloadService: PluginHotReloadService,
+  ) {}
 
   validatePluginNames(pluginNames: string[]): BatchValidationError | null {
     if (!Array.isArray(pluginNames)) {
@@ -70,7 +74,7 @@ export class PluginBatchService {
     return this.executeBatchOperation(
       pluginNames,
       BatchOperationType.ENABLE,
-      async (name) => this.pluginService.enablePlugin(name),
+      async (name) => this.crudService.enablePlugin(name),
     );
   }
 
@@ -80,7 +84,7 @@ export class PluginBatchService {
     return this.executeBatchOperation(
       pluginNames,
       BatchOperationType.DISABLE,
-      async (name) => this.pluginService.disablePlugin(name),
+      async (name) => this.crudService.disablePlugin(name),
     );
   }
 
@@ -90,7 +94,7 @@ export class PluginBatchService {
     return this.executeBatchOperation(
       pluginNames,
       BatchOperationType.UNPUBLISH,
-      async (name) => this.pluginService.unpublishPlugin(name),
+      async (name) => this.crudService.unpublishPlugin(name),
     );
   }
 
@@ -100,7 +104,7 @@ export class PluginBatchService {
     return this.executeBatchOperation(
       pluginNames,
       BatchOperationType.RELOAD,
-      async (name) => this.pluginService.reloadPlugin(name),
+      async (name) => this.hotReloadService.reloadPlugin(name),
     );
   }
 
