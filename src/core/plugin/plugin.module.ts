@@ -5,6 +5,10 @@ import { ConfigModule } from '@nestjs/config';
 import { PluginService } from './plugin.service';
 import { PluginVersionService } from './plugin-version.service';
 import { PluginHealthMonitorService } from './plugin-health-monitor.service';
+import { PluginStateService } from './services/plugin-state.service';
+import { PluginEventService } from './services/plugin-event.service';
+import { PluginSyncService } from './services/plugin-sync.service';
+import { PluginCrudService } from './services/plugin-crud.service';
 import { PluginController } from './plugin.controller';
 import { PluginVersionController } from './plugin-version.controller';
 import { Plugin, PluginVersion } from '../entities';
@@ -16,7 +20,23 @@ import { Plugin, PluginVersion } from '../entities';
     ConfigModule,
   ],
   controllers: [PluginController, PluginVersionController],
-  providers: [PluginService, PluginVersionService, PluginHealthMonitorService],
-  exports: [PluginService, PluginVersionService, PluginHealthMonitorService],
+  providers: [
+    PluginService,
+    PluginVersionService,
+    PluginHealthMonitorService,
+    PluginStateService,
+    PluginEventService,
+    PluginSyncService,
+    PluginCrudService,
+  ],
+  exports: [
+    PluginService,
+    PluginVersionService,
+    PluginHealthMonitorService,
+    PluginStateService,
+    PluginEventService,
+    PluginSyncService,
+    PluginCrudService,
+  ],
 })
 export class PluginModule {}

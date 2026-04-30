@@ -1,9 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { getRepositoryToken } from '@nestjs/typeorm';
-import { EventEmitter2 } from '@nestjs/event-emitter';
-import { DataSource } from 'typeorm';
 import { PluginService } from './plugin.service';
-import { PluginVersionService } from './plugin-version.service';
+import { PluginSyncService } from './services/plugin-sync.service';
+import { PluginCrudService } from './services/plugin-crud.service';
 import { PluginRegistryModule } from './plugin-registry.module';
 import {
   pluginsConfig,
@@ -12,41 +10,28 @@ import {
   getEnabledPlugins,
   getAllPluginsConfig,
 } from '../../plugins.config';
-import { Plugin, PluginVersion } from '../entities';
 
-const mockEventEmitter = {
-  emit: jest.fn().mockReturnValue(true),
+const mockSyncService = {
+  syncPluginsFromConfig: jest.fn().mockResolvedValue(undefined),
 };
 
-const mockPluginRepository = {
-  findOne: jest.fn(),
-  find: jest.fn(),
-  create: jest.fn(),
-  save: jest.fn(),
-  update: jest.fn(),
-  delete: jest.fn(),
-};
-
-const mockPluginVersionRepository = {
-  findOne: jest.fn(),
-  find: jest.fn(),
-  create: jest.fn(),
-  save: jest.fn(),
-  update: jest.fn(),
-  delete: jest.fn(),
-};
-
-const mockDataSource = {
-  createQueryRunner: jest.fn(),
-};
-
-const mockVersionService = {
-  createInitialVersion: jest.fn(),
-  publishVersion: jest.fn(),
-  getLatestVersion: jest.fn(),
-  getPreviousVersion: jest.fn(),
-  rollbackVersion: jest.fn(),
-  rollbackToVersion: jest.fn(),
+const mockCrudService = {
+  isPluginEnabled: jest.fn(),
+  isPluginActive: jest.fn(),
+  getPluginConfig: jest.fn(),
+  getEnabledPlugins: jest.fn(),
+  getActivePlugins: jest.fn(),
+  getAllPluginsConfig: jest.fn(),
+  getPluginStatus: jest.fn(),
+  getAllPluginsStatus: jest.fn(),
+  createPlugin: jest.fn(),
+  updatePlugin: jest.fn(),
+  deletePlugin: jest.fn(),
+  enablePlugin: jest.fn(),
+  disablePlugin: jest.fn(),
+  publishPlugin: jest.fn(),
+  unpublishPlugin: jest.fn(),
+  getConnectionStats: jest.fn(),
 };
 
 jest.mock('../../plugins.config', () => {
@@ -110,16 +95,12 @@ describe('PluginService', () => {
       providers: [
         PluginService,
         {
-          provide: EventEmitter2,
-          useValue: mockEventEmitter,
+          provide: PluginSyncService,
+          useValue: mockSyncService,
         },
         {
-          provide: PluginVersionService,
-          useValue: mockVersionService,
-        },
-        {
-          provide: getRepositoryToken(Plugin),
-          useValue: mockPluginRepository,
+          provide: PluginCrudService,
+          useValue: mockCrudService,
         },
       ],
     }).compile();
@@ -129,70 +110,43 @@ describe('PluginService', () => {
   });
 
   describe('onModuleInit', () => {
-    it('should call getEnabledPlugins on initialization', () => {
+    it('should call getEnabledPlugins and syncPluginsFromConfig on initialization', async () => {
       const mockEnabledPlugins = ['cms', 'analytics'];
-      (getEnabledPlugins as jest.Mock).mockReturnValue(mockEnabledPlugins);
+      mockCrudService.getEnabledPlugins.mockReturnValue(mockEnabledPlugins);
 
-      service.onModuleInit();
+      await service.onModuleInit();
 
-      expect(getEnabledPlugins).toHaveBeenCalled();
+      expect(mockCrudService.getEnabledPlugins).toHaveBeenCalled();
+      expect(mockSyncService.syncPluginsFromConfig).toHaveBeenCalled();
     });
   });
 
   describe('isPluginEnabled', () => {
-    it('should return true when plugin is enabled', () => {
+    it('should delegate to crudService.isPluginEnabled', () => {
       const pluginName = 'cms';
-      (isPluginEnabled as jest.Mock).mockReturnValue(true);
+      mockCrudService.isPluginEnabled.mockReturnValue(true);
 
       const result = service.isPluginEnabled(pluginName);
 
-      expect(isPluginEnabled).toHaveBeenCalledWith(pluginName);
+      expect(mockCrudService.isPluginEnabled).toHaveBeenCalledWith(pluginName);
       expect(result).toBe(true);
-    });
-
-    it('should return false when plugin is disabled', () => {
-      const pluginName = 'member';
-      (isPluginEnabled as jest.Mock).mockReturnValue(false);
-
-      const result = service.isPluginEnabled(pluginName);
-
-      expect(isPluginEnabled).toHaveBeenCalledWith(pluginName);
-      expect(result).toBe(false);
-    });
-
-    it('should return false when plugin does not exist', () => {
-      const pluginName = 'nonexistent';
-      (isPluginEnabled as jest.Mock).mockReturnValue(false);
-
-      const result = service.isPluginEnabled(pluginName);
-
-      expect(result).toBe(false);
     });
   });
 
   describe('isPluginActive', () => {
-    it('should return true when plugin is active in registry', () => {
+    it('should delegate to crudService.isPluginActive', () => {
       const pluginName = 'cms';
-      (PluginRegistryModule.isPluginActive as jest.Mock).mockReturnValue(true);
+      mockCrudService.isPluginActive.mockReturnValue(true);
 
       const result = service.isPluginActive(pluginName);
 
-      expect(PluginRegistryModule.isPluginActive).toHaveBeenCalledWith(pluginName);
+      expect(mockCrudService.isPluginActive).toHaveBeenCalledWith(pluginName);
       expect(result).toBe(true);
-    });
-
-    it('should return false when plugin is not active', () => {
-      const pluginName = 'member';
-      (PluginRegistryModule.isPluginActive as jest.Mock).mockReturnValue(false);
-
-      const result = service.isPluginActive(pluginName);
-
-      expect(result).toBe(false);
     });
   });
 
   describe('getPluginConfig', () => {
-    it('should return plugin config when exists', () => {
+    it('should delegate to crudService.getPluginConfig', () => {
       const pluginName = 'cms';
       const mockConfig = {
         name: 'cms',
@@ -200,163 +154,215 @@ describe('PluginService', () => {
         priority: 10,
         dependencies: [],
       };
-      (getPluginConfig as jest.Mock).mockReturnValue(mockConfig);
+      mockCrudService.getPluginConfig.mockReturnValue(mockConfig);
 
       const result = service.getPluginConfig(pluginName);
 
-      expect(getPluginConfig).toHaveBeenCalledWith(pluginName);
+      expect(mockCrudService.getPluginConfig).toHaveBeenCalledWith(pluginName);
       expect(result).toEqual(mockConfig);
-    });
-
-    it('should return undefined when plugin does not exist', () => {
-      const pluginName = 'nonexistent';
-      (getPluginConfig as jest.Mock).mockReturnValue(undefined);
-
-      const result = service.getPluginConfig(pluginName);
-
-      expect(result).toBeUndefined();
     });
   });
 
   describe('getEnabledPlugins', () => {
-    it('should return list of enabled plugins sorted by priority', () => {
+    it('should delegate to crudService.getEnabledPlugins', () => {
       const mockEnabled = ['analytics', 'cms'];
-      (getEnabledPlugins as jest.Mock).mockReturnValue(mockEnabled);
+      mockCrudService.getEnabledPlugins.mockReturnValue(mockEnabled);
 
       const result = service.getEnabledPlugins();
 
-      expect(getEnabledPlugins).toHaveBeenCalled();
+      expect(mockCrudService.getEnabledPlugins).toHaveBeenCalled();
       expect(result).toEqual(mockEnabled);
-    });
-
-    it('should return empty array when no plugins are enabled', () => {
-      (getEnabledPlugins as jest.Mock).mockReturnValue([]);
-
-      const result = service.getEnabledPlugins();
-
-      expect(result).toEqual([]);
     });
   });
 
   describe('getActivePlugins', () => {
-    it('should return list of active plugins from registry', () => {
+    it('should delegate to crudService.getActivePlugins', () => {
       const mockActive = ['cms', 'analytics'];
-      (PluginRegistryModule.getActivePlugins as jest.Mock).mockReturnValue(mockActive);
+      mockCrudService.getActivePlugins.mockReturnValue(mockActive);
 
       const result = service.getActivePlugins();
 
-      expect(PluginRegistryModule.getActivePlugins).toHaveBeenCalled();
+      expect(mockCrudService.getActivePlugins).toHaveBeenCalled();
       expect(result).toEqual(mockActive);
-    });
-
-    it('should return empty array when no plugins are active', () => {
-      (PluginRegistryModule.getActivePlugins as jest.Mock).mockReturnValue([]);
-
-      const result = service.getActivePlugins();
-
-      expect(result).toEqual([]);
     });
   });
 
   describe('getAllPluginsConfig', () => {
-    it('should return all plugins configuration', () => {
+    it('should delegate to crudService.getAllPluginsConfig', () => {
       const mockAllConfig = {
         cms: { name: 'cms', enabled: true },
         member: { name: 'member', enabled: false },
       };
-      (getAllPluginsConfig as jest.Mock).mockReturnValue(mockAllConfig);
+      mockCrudService.getAllPluginsConfig.mockReturnValue(mockAllConfig);
 
       const result = service.getAllPluginsConfig();
 
-      expect(getAllPluginsConfig).toHaveBeenCalled();
+      expect(mockCrudService.getAllPluginsConfig).toHaveBeenCalled();
       expect(result).toEqual(mockAllConfig);
     });
   });
 
   describe('getPluginStatus', () => {
-    it('should return complete status for existing plugin', async () => {
+    it('should delegate to crudService.getPluginStatus', async () => {
       const pluginName = 'cms';
-      const mockConfig = {
-        name: 'cms',
-        enabled: true,
-        priority: 10,
-        metadata: { version: '1.0.0', description: 'CMS Plugin' },
-      };
-      const mockMetadata = {
-        name: 'cms',
-        priority: 10,
-        enabled: true,
-      };
-
-      (isPluginEnabled as jest.Mock).mockReturnValue(true);
-      (getPluginConfig as jest.Mock).mockReturnValue(mockConfig);
-      (PluginRegistryModule.isPluginActive as jest.Mock).mockReturnValue(true);
-      (PluginRegistryModule.getPluginMetadata as jest.Mock).mockReturnValue(mockMetadata);
-
-      const result = await service.getPluginStatus(pluginName);
-
-      expect(result).toEqual({
+      const mockStatus = {
         name: pluginName,
         enabled: true,
         active: true,
-        config: mockConfig,
-        metadata: mockMetadata,
-        latestVersion: undefined,
-      });
-    });
-
-    it('should return status with active: false when plugin is not active', async () => {
-      const pluginName = 'member';
-      const mockConfig = {
-        name: 'member',
-        enabled: false,
-        priority: 20,
+        config: { name: 'cms', enabled: true, priority: 10, dependencies: [], metadata: {} },
+        metadata: { name: 'cms', priority: 10, enabled: true },
+        latestVersion: '1.0.0',
       };
-
-      (isPluginEnabled as jest.Mock).mockReturnValue(false);
-      (getPluginConfig as jest.Mock).mockReturnValue(mockConfig);
-      (PluginRegistryModule.isPluginActive as jest.Mock).mockReturnValue(false);
-      (PluginRegistryModule.getPluginMetadata as jest.Mock).mockReturnValue(undefined);
+      mockCrudService.getPluginStatus.mockResolvedValue(mockStatus);
 
       const result = await service.getPluginStatus(pluginName);
 
-      expect(result.enabled).toBe(false);
-      expect(result.active).toBe(false);
+      expect(mockCrudService.getPluginStatus).toHaveBeenCalledWith(pluginName);
+      expect(result).toEqual(mockStatus);
     });
   });
 
   describe('getAllPluginsStatus', () => {
-    it('should return status for all configured plugins', async () => {
-      const mockPluginsConfig = {
-        cms: { name: 'cms', enabled: true },
-        member: { name: 'member', enabled: false },
-      };
+    it('should delegate to crudService.getAllPluginsStatus', async () => {
+      const mockStatuses = [
+        { name: 'cms', enabled: true, active: true },
+        { name: 'member', enabled: false, active: false },
+      ];
+      mockCrudService.getAllPluginsStatus.mockResolvedValue(mockStatuses);
 
-      (getPluginConfig as jest.Mock).mockImplementation((name) =>
-        mockPluginsConfig[name as keyof typeof mockPluginsConfig],
-      );
-      (isPluginEnabled as jest.Mock).mockImplementation((name) =>
-        name === 'cms',
-      );
-      (PluginRegistryModule.isPluginActive as jest.Mock).mockImplementation((name) =>
-        name === 'cms',
-      );
+      const result = await service.getAllPluginsStatus();
 
-      const statuses = await service.getAllPluginsStatus();
-
-      expect(Array.isArray(statuses)).toBe(true);
+      expect(mockCrudService.getAllPluginsStatus).toHaveBeenCalled();
+      expect(result).toEqual(mockStatuses);
     });
   });
 
   describe('getConnectionStats', () => {
-    it('should return default stats (deprecated)', () => {
-      const result = service.getConnectionStats();
-
-      expect(result).toEqual({
+    it('should delegate to crudService.getConnectionStats', () => {
+      const mockStats = {
         connectedClients: 0,
         totalSubscriptions: 0,
         activePlugins: 0,
-      });
+      };
+      mockCrudService.getConnectionStats.mockReturnValue(mockStats);
+
+      const result = service.getConnectionStats();
+
+      expect(mockCrudService.getConnectionStats).toHaveBeenCalled();
+      expect(result).toEqual(mockStats);
+    });
+  });
+
+  describe('CRUD operations', () => {
+    it('createPlugin should delegate to crudService', async () => {
+      const mockConfig = {
+        name: 'test-plugin',
+        enabled: true,
+        priority: 1,
+        dependencies: [],
+        metadata: {},
+      };
+      mockCrudService.createPlugin.mockResolvedValue(mockConfig);
+
+      const result = await service.createPlugin(mockConfig);
+
+      expect(mockCrudService.createPlugin).toHaveBeenCalledWith(mockConfig);
+      expect(result).toEqual(mockConfig);
+    });
+
+    it('updatePlugin should delegate to crudService', async () => {
+      const pluginName = 'test-plugin';
+      const updates = { enabled: false };
+      const mockResult = {
+        name: pluginName,
+        enabled: false,
+        priority: 1,
+        dependencies: [],
+        metadata: {},
+      };
+      mockCrudService.updatePlugin.mockResolvedValue(mockResult);
+
+      const result = await service.updatePlugin(pluginName, updates, 'user-1');
+
+      expect(mockCrudService.updatePlugin).toHaveBeenCalledWith(pluginName, updates, 'user-1');
+      expect(result).toEqual(mockResult);
+    });
+
+    it('deletePlugin should delegate to crudService', async () => {
+      const pluginName = 'test-plugin';
+      mockCrudService.deletePlugin.mockResolvedValue(undefined);
+
+      await service.deletePlugin(pluginName);
+
+      expect(mockCrudService.deletePlugin).toHaveBeenCalledWith(pluginName);
+    });
+
+    it('enablePlugin should delegate to crudService', async () => {
+      const pluginName = 'test-plugin';
+      const mockResult = {
+        name: pluginName,
+        enabled: true,
+        priority: 1,
+        dependencies: [],
+        metadata: {},
+      };
+      mockCrudService.enablePlugin.mockResolvedValue(mockResult);
+
+      const result = await service.enablePlugin(pluginName);
+
+      expect(mockCrudService.enablePlugin).toHaveBeenCalledWith(pluginName);
+      expect(result).toEqual(mockResult);
+    });
+
+    it('disablePlugin should delegate to crudService', async () => {
+      const pluginName = 'test-plugin';
+      const mockResult = {
+        name: pluginName,
+        enabled: false,
+        priority: 1,
+        dependencies: [],
+        metadata: {},
+      };
+      mockCrudService.disablePlugin.mockResolvedValue(mockResult);
+
+      const result = await service.disablePlugin(pluginName);
+
+      expect(mockCrudService.disablePlugin).toHaveBeenCalledWith(pluginName);
+      expect(result).toEqual(mockResult);
+    });
+
+    it('publishPlugin should delegate to crudService', async () => {
+      const pluginName = 'test-plugin';
+      const mockResult = {
+        name: pluginName,
+        enabled: true,
+        priority: 1,
+        dependencies: [],
+        metadata: {},
+      };
+      mockCrudService.publishPlugin.mockResolvedValue(mockResult);
+
+      const result = await service.publishPlugin(pluginName);
+
+      expect(mockCrudService.publishPlugin).toHaveBeenCalledWith(pluginName);
+      expect(result).toEqual(mockResult);
+    });
+
+    it('unpublishPlugin should delegate to crudService', async () => {
+      const pluginName = 'test-plugin';
+      const mockResult = {
+        name: pluginName,
+        enabled: true,
+        priority: 1,
+        dependencies: [],
+        metadata: {},
+      };
+      mockCrudService.unpublishPlugin.mockResolvedValue(mockResult);
+
+      const result = await service.unpublishPlugin(pluginName);
+
+      expect(mockCrudService.unpublishPlugin).toHaveBeenCalledWith(pluginName);
+      expect(result).toEqual(mockResult);
     });
   });
 });
