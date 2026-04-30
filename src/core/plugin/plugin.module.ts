@@ -11,6 +11,7 @@ import { PluginSyncService } from './services/plugin-sync.service';
 import { PluginCrudService } from './services/plugin-crud.service';
 import { PluginHotReloadService } from './services/plugin-hot-reload.service';
 import { PluginFileWatcher } from './services/plugin-file-watcher.service';
+import { PluginBatchService } from './services/plugin-batch.service';
 import { PluginController } from './plugin.controller';
 import { PluginVersionController } from './plugin-version.controller';
 import { Plugin, PluginVersion } from '../entities';
@@ -32,6 +33,7 @@ import { Plugin, PluginVersion } from '../entities';
     PluginCrudService,
     PluginHotReloadService,
     PluginFileWatcher,
+    PluginBatchService,
   ],
   exports: [
     PluginService,
@@ -43,6 +45,7 @@ import { Plugin, PluginVersion } from '../entities';
     PluginCrudService,
     PluginHotReloadService,
     PluginFileWatcher,
+    PluginBatchService,
   ],
 })
 export class PluginModule {}

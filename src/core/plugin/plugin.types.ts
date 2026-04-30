@@ -145,3 +145,33 @@ export interface PluginHotReloadEvent {
     previousStatus?: PluginLoadStatus;
   };
 }
+
+export enum BatchOperationType {
+  ENABLE = 'enable',
+  DISABLE = 'disable',
+  UNPUBLISH = 'unpublish',
+  RELOAD = 'reload',
+}
+
+export interface BatchOperationRequest {
+  pluginNames: string[];
+}
+
+export interface SingleOperationResult<T = any> {
+  pluginName: string;
+  success: boolean;
+  data?: T;
+  error?: string;
+  message?: string;
+}
+
+export interface BatchOperationResult<T = any> {
+  operation: BatchOperationType;
+  total: number;
+  successCount: number;
+  failedCount: number;
+  success: boolean;
+  results: SingleOperationResult<T>[];
+  successfulPlugins: string[];
+  failedPlugins: string[];
+}

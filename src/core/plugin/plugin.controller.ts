@@ -1,9 +1,11 @@
-import { Controller, Get, Post, Put, Delete, Param, Body, UseGuards, NotFoundException } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Param, Body, UseGuards, NotFoundException, BadRequestException } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { PluginService } from './plugin.service';
 import { PluginHealthMonitorService } from './plugin-health-monitor.service';
 import { PluginConfig } from '../../plugins.config';
 import { RequirePermissions } from '../../modules/permission/permission.guard';
+import { BatchOperationRequest } from './plugin.types';
+import { MAX_BATCH_SIZE } from './services/plugin-batch.service';
 
 @Controller('plugins')
 @UseGuards(AuthGuard('jwt'))
@@ -236,6 +238,54 @@ export class PluginController {
     };
   }
 
+  @Post('batch/enable')
+  @RequirePermissions('plugin:update')
+  async batchEnable(@Body() request: BatchOperationRequest) {
+    this.validateBatchRequest(request);
+    const result = await this.pluginService.batchEnable(request.pluginNames);
+    return {
+      success: result.success,
+      data: result,
+      message: `Batch enable completed: ${result.successCount}/${result.total} succeeded, ${result.failedCount} failed`,
+    };
+  }
+
+  @Post('batch/disable')
+  @RequirePermissions('plugin:update')
+  async batchDisable(@Body() request: BatchOperationRequest) {
+    this.validateBatchRequest(request);
+    const result = await this.pluginService.batchDisable(request.pluginNames);
+    return {
+      success: result.success,
+      data: result,
+      message: `Batch disable completed: ${result.successCount}/${result.total} succeeded, ${result.failedCount} failed`,
+    };
+  }
+
+  @Post('batch/unpublish')
+  @RequirePermissions('plugin:update')
+  async batchUnpublish(@Body() request: BatchOperationRequest) {
+    this.validateBatchRequest(request);
+    const result = await this.pluginService.batchUnpublish(request.pluginNames);
+    return {
+      success: result.success,
+      data: result,
+      message: `Batch unpublish completed: ${result.successCount}/${result.total} succeeded, ${result.failedCount} failed`,
+    };
+  }
+
+  @Post('batch/reload')
+  @RequirePermissions('plugin:update')
+  async batchReload(@Body() request: BatchOperationRequest) {
+    this.validateBatchRequest(request);
+    const result = await this.pluginService.batchReload(request.pluginNames);
+    return {
+      success: result.success,
+      data: result,
+      message: `Batch reload completed: ${result.successCount}/${result.total} succeeded, ${result.failedCount} failed`,
+    };
+  }
+
   @Post('reload-all')
   @RequirePermissions('plugin:update')
   async reloadAllPlugins() {
@@ -247,5 +297,25 @@ export class PluginController {
       data: results,
       message: `Reloaded ${successCount}/${totalCount} plugins`,
     };
+  }
+
+  private validateBatchRequest(request: BatchOperationRequest): void {
+    if (!request.pluginNames) {
+      throw new BadRequestException('pluginNames is required');
+    }
+
+    if (!Array.isArray(request.pluginNames)) {
+      throw new BadRequestException('pluginNames must be an array');
+    }
+
+    if (request.pluginNames.length === 0) {
+      throw new BadRequestException('pluginNames array cannot be empty');
+    }
+
+    if (request.pluginNames.length > MAX_BATCH_SIZE) {
+      throw new BadRequestException(
+        `Maximum batch size is ${MAX_BATCH_SIZE}, received ${request.pluginNames.length}`,
+      );
+    }
   }
 }

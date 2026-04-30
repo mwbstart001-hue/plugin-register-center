@@ -6,11 +6,13 @@ import {
   PluginReloadResult,
   PluginLoadStatusInfo,
   AllPluginsLoadStatus,
+  BatchOperationResult,
 } from './plugin.types';
 import { PluginSyncService } from './services/plugin-sync.service';
 import { PluginCrudService } from './services/plugin-crud.service';
 import { PluginHotReloadService } from './services/plugin-hot-reload.service';
 import { PluginFileWatcher } from './services/plugin-file-watcher.service';
+import { PluginBatchService } from './services/plugin-batch.service';
 
 @Injectable()
 export class PluginService implements OnModuleInit {
@@ -21,6 +23,7 @@ export class PluginService implements OnModuleInit {
     private readonly crudService: PluginCrudService,
     private readonly hotReloadService: PluginHotReloadService,
     private readonly fileWatcher: PluginFileWatcher,
+    private readonly batchService: PluginBatchService,
   ) {}
 
   async onModuleInit() {
@@ -138,5 +141,21 @@ export class PluginService implements OnModuleInit {
 
   isFileWatcherRunning(): boolean {
     return this.fileWatcher.isWatching();
+  }
+
+  async batchEnable(pluginNames: string[]): Promise<BatchOperationResult<PluginConfig>> {
+    return this.batchService.batchEnable(pluginNames);
+  }
+
+  async batchDisable(pluginNames: string[]): Promise<BatchOperationResult<PluginConfig>> {
+    return this.batchService.batchDisable(pluginNames);
+  }
+
+  async batchUnpublish(pluginNames: string[]): Promise<BatchOperationResult<PluginConfig>> {
+    return this.batchService.batchUnpublish(pluginNames);
+  }
+
+  async batchReload(pluginNames: string[]): Promise<BatchOperationResult<PluginReloadResult>> {
+    return this.batchService.batchReload(pluginNames);
   }
 }
