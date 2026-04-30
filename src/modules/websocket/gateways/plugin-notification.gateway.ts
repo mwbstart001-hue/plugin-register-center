@@ -14,6 +14,7 @@ import { SubscriptionManagerService } from '../services/subscription-manager.ser
 import { WebSocketBroadcasterService } from '../services/websocket-broadcaster.service';
 import { ConnectionThrottleService } from '../services/connection-throttle.service';
 import { WebSocketAuthMiddleware } from '../middleware/websocket-auth.middleware';
+import { PluginIdentifierResolverService } from '../services/plugin-identifier-resolver.service';
 import {
   WebSocketEvent,
   WebSocketMessage,
@@ -24,7 +25,6 @@ import {
   createErrorMessage,
   WebSocketErrorCodes,
   WebSocketError,
-  isValidUUID,
 } from '../types/websocket.types';
 
 @WebSocketGateway({
@@ -47,6 +47,7 @@ export class PluginNotificationGateway
     private readonly broadcaster: WebSocketBroadcasterService,
     private readonly throttleService: ConnectionThrottleService,
     private readonly authMiddleware: WebSocketAuthMiddleware,
+    private readonly identifierResolver: PluginIdentifierResolverService,
   ) {}
 
   afterInit(server: Server): void {
@@ -121,10 +122,10 @@ export class PluginNotificationGateway
   }
 
   @SubscribeMessage(WebSocketEvent.SUBSCRIBE)
-  handleSubscribe(
+  async handleSubscribe(
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: SubscribePayload,
-  ): WebSocketMessage<SubscribeResult[] | WebSocketError> {
+  ): Promise<WebSocketMessage<SubscribeResult[] | WebSocketError>> {
     const { pluginNames } = payload;
 
     if (!pluginNames || !Array.isArray(pluginNames) || pluginNames.length === 0) {
@@ -136,45 +137,50 @@ export class PluginNotificationGateway
       return errorMsg;
     }
 
-    for (const pluginId of pluginNames) {
-      if (typeof pluginId !== 'string') {
+    for (const identifier of pluginNames) {
+      if (typeof identifier !== 'string') {
         const errorMsg = createErrorMessage(
           WebSocketErrorCodes.INVALID_PAYLOAD,
-          'Plugin ID must be a string',
+          'Plugin identifier must be a string',
         );
         client.emit(WebSocketEvent.ERROR, errorMsg);
         return errorMsg;
       }
 
-      const trimmedPluginId = pluginId.trim();
+      const trimmed = identifier.trim();
 
-      if (trimmedPluginId === '') {
+      if (trimmed === '') {
         const errorMsg = createErrorMessage(
           WebSocketErrorCodes.INVALID_PAYLOAD,
-          'Plugin ID cannot be empty or whitespace only',
-        );
-        client.emit(WebSocketEvent.ERROR, errorMsg);
-        return errorMsg;
-      }
-
-      if (!isValidUUID(trimmedPluginId)) {
-        const errorMsg = createErrorMessage(
-          WebSocketErrorCodes.INVALID_PAYLOAD,
-          `Invalid plugin ID format: '${trimmedPluginId}'. Must be a valid UUID.`,
+          'Plugin identifier cannot be empty or whitespace only',
         );
         client.emit(WebSocketEvent.ERROR, errorMsg);
         return errorMsg;
       }
     }
 
+    const { resolved, invalid, allValid } = await this.identifierResolver.resolveAll(pluginNames);
+
+    if (!allValid) {
+      const invalidIdentifiers = invalid.map(i => `'${i.identifier}'`).join(', ');
+      const errorMsg = createErrorMessage(
+        WebSocketErrorCodes.INVALID_PAYLOAD,
+        `Invalid plugin identifier(s): ${invalidIdentifiers}. Must be a valid UUID or existing plugin name.`,
+        { invalidIdentifiers: invalid.map(i => i.identifier) },
+      );
+      client.emit(WebSocketEvent.ERROR, errorMsg);
+      return errorMsg;
+    }
+
     const results: SubscribeResult[] = [];
 
-    for (const pluginId of pluginNames) {
-      const trimmedPluginId = pluginId.trim();
-      const wasAdded = this.subscriptionManager.subscribe(client.id, trimmedPluginId);
+    for (const resolvedItem of resolved) {
+      const wasAdded = this.subscriptionManager.subscribe(client.id, resolvedItem.pluginId);
       results.push({
-        success: wasAdded,
-        pluginId: trimmedPluginId,
+        success: true,
+        pluginId: resolvedItem.pluginId,
+        identifierType: resolvedItem.identifierType,
+        identifier: resolvedItem.identifier,
         message: wasAdded ? 'Subscribed successfully' : 'Already subscribed',
       });
     }
@@ -187,14 +193,18 @@ export class PluginNotificationGateway
 
     client.emit(WebSocketEvent.SUBSCRIBED, response);
 
+    this.logger.log(
+      `Client ${client.id} subscribed to ${resolved.length} plugin(s)`,
+    );
+
     return response;
   }
 
   @SubscribeMessage(WebSocketEvent.UNSUBSCRIBE)
-  handleUnsubscribe(
+  async handleUnsubscribe(
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: UnsubscribePayload,
-  ): WebSocketMessage<UnsubscribeResult[] | WebSocketError> {
+  ): Promise<WebSocketMessage<UnsubscribeResult[] | WebSocketError>> {
     const { pluginNames } = payload;
 
     if (!pluginNames || !Array.isArray(pluginNames) || pluginNames.length === 0) {
@@ -206,45 +216,50 @@ export class PluginNotificationGateway
       return errorMsg;
     }
 
-    for (const pluginId of pluginNames) {
-      if (typeof pluginId !== 'string') {
+    for (const identifier of pluginNames) {
+      if (typeof identifier !== 'string') {
         const errorMsg = createErrorMessage(
           WebSocketErrorCodes.INVALID_PAYLOAD,
-          'Plugin ID must be a string',
+          'Plugin identifier must be a string',
         );
         client.emit(WebSocketEvent.ERROR, errorMsg);
         return errorMsg;
       }
 
-      const trimmedPluginId = pluginId.trim();
+      const trimmed = identifier.trim();
 
-      if (trimmedPluginId === '') {
+      if (trimmed === '') {
         const errorMsg = createErrorMessage(
           WebSocketErrorCodes.INVALID_PAYLOAD,
-          'Plugin ID cannot be empty or whitespace only',
-        );
-        client.emit(WebSocketEvent.ERROR, errorMsg);
-        return errorMsg;
-      }
-
-      if (!isValidUUID(trimmedPluginId)) {
-        const errorMsg = createErrorMessage(
-          WebSocketErrorCodes.INVALID_PAYLOAD,
-          `Invalid plugin ID format: '${trimmedPluginId}'. Must be a valid UUID.`,
+          'Plugin identifier cannot be empty or whitespace only',
         );
         client.emit(WebSocketEvent.ERROR, errorMsg);
         return errorMsg;
       }
     }
 
+    const { resolved, invalid, allValid } = await this.identifierResolver.resolveAll(pluginNames);
+
+    if (!allValid) {
+      const invalidIdentifiers = invalid.map(i => `'${i.identifier}'`).join(', ');
+      const errorMsg = createErrorMessage(
+        WebSocketErrorCodes.INVALID_PAYLOAD,
+        `Invalid plugin identifier(s): ${invalidIdentifiers}. Must be a valid UUID or existing plugin name.`,
+        { invalidIdentifiers: invalid.map(i => i.identifier) },
+      );
+      client.emit(WebSocketEvent.ERROR, errorMsg);
+      return errorMsg;
+    }
+
     const results: UnsubscribeResult[] = [];
 
-    for (const pluginId of pluginNames) {
-      const trimmedPluginId = pluginId.trim();
-      const wasRemoved = this.subscriptionManager.unsubscribe(client.id, trimmedPluginId);
+    for (const resolvedItem of resolved) {
+      const wasRemoved = this.subscriptionManager.unsubscribe(client.id, resolvedItem.pluginId);
       results.push({
         success: wasRemoved,
-        pluginId: trimmedPluginId,
+        pluginId: resolvedItem.pluginId,
+        identifierType: resolvedItem.identifierType,
+        identifier: resolvedItem.identifier,
         message: wasRemoved ? 'Unsubscribed successfully' : 'Not subscribed',
       });
     }
@@ -256,6 +271,10 @@ export class PluginNotificationGateway
     };
 
     client.emit(WebSocketEvent.UNSUBSCRIBED, response);
+
+    this.logger.log(
+      `Client ${client.id} unsubscribed from ${resolved.length} plugin(s)`,
+    );
 
     return response;
   }

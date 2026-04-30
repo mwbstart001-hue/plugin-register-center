@@ -9,6 +9,11 @@ export enum PluginEventType {
   VERSION_CHANGED = 'plugin:version_changed',
 }
 
+export enum SubscriptionIdentifierType {
+  UUID = 'uuid',
+  NAME = 'name',
+}
+
 export enum WebSocketEvent {
   CONNECTION = 'connection',
   DISCONNECT = 'disconnect',
@@ -57,16 +62,20 @@ export interface WebSocketMessage<T = any> {
 
 export interface SubscribePayload {
   /**
-   * 订阅的插件 ID 列表（UUID 格式）
-   * 注意：字段名保持 pluginNames 是为了向后兼容，实际存储的是 pluginIds
+   * 订阅的插件标识符列表
+   * 支持两种格式：
+   * - UUID 格式：如 "550e8400-e29b-41d4-a716-446655440000"
+   * - 插件名称：如 "cms"、"auth" 等
+   * 注意：字段名保持 pluginNames 是为了向后兼容
    */
   pluginNames: string[];
 }
 
 export interface UnsubscribePayload {
   /**
-   * 取消订阅的插件 ID 列表（UUID 格式）
-   * 注意：字段名保持 pluginNames 是为了向后兼容，实际存储的是 pluginIds
+   * 取消订阅的插件标识符列表
+   * 支持两种格式：UUID 或插件名称
+   * 注意：字段名保持 pluginNames 是为了向后兼容
    */
   pluginNames: string[];
 }
@@ -74,12 +83,16 @@ export interface UnsubscribePayload {
 export interface SubscribeResult {
   success: boolean;
   pluginId: string;
+  identifierType: SubscriptionIdentifierType;
+  identifier: string;
   message?: string;
 }
 
 export interface UnsubscribeResult {
   success: boolean;
   pluginId: string;
+  identifierType: SubscriptionIdentifierType;
+  identifier: string;
   message?: string;
 }
 
